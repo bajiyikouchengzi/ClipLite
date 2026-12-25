@@ -1,0 +1,103 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="100" alt="ClipLite 图标">
+</p>
+
+<h1 align="center">ClipLite</h1>
+
+<p align="center">
+  <strong>按下 ⌥ V，找回刚才复制过的内容。</strong><br>
+  一款为中文搜索和键盘操作设计的 macOS 原生剪贴板管理器。
+</p>
+
+<p align="center">
+  <a href="https://github.com/bajiyikouchengzi/ClipLite/actions/workflows/ci.yml"><img src="https://github.com/bajiyikouchengzi/ClipLite/actions/workflows/ci.yml/badge.svg?branch=main" alt="macOS 构建与测试"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-333333" alt="macOS 14 及以上">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16855B" alt="MIT 许可证"></a>
+</p>
+
+<p align="center">
+  简体中文 · <a href="README.en.md">English</a> · <a href="docs/guide.md">使用手册</a> · <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark-json.png">
+    <img src="docs/images/light-json.png" width="916" alt="ClipLite 历史列表，右侧预览格式化后的 JSON">
+  </picture>
+</p>
+
+刚复制的链接被下一次复制覆盖了？按 **⌥ V**，输入 `app:Safari url:`，选中链接后按回车，再到目标位置按 **⌘ V**。如果只记得中文读音，输入 `jtb` 也能搜到「剪贴板」。
+
+ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
+
+## 从源码运行
+
+需要 macOS 14 或更高版本，以及 Xcode 或 Command Line Tools。没有安装开发工具时，先运行 `xcode-select --install`，等待安装完成。
+
+```sh
+git clone https://github.com/bajiyikouchengzi/ClipLite.git
+cd ClipLite
+./build.sh
+open build/1.0.0/ClipLite.app
+```
+
+启动后，在菜单栏找到两个重叠方块的图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
+
+- **想改快捷键？** 按 **⌘ ,** 打开「通用」，点击「全局呼出快捷键」重新录制。
+- **想直接粘贴？** 开启「回车自动粘贴」，并在 macOS 中授予辅助功能权限。默认只复制，无需该权限。
+- **准备长期使用？** 退出后将生成的应用移到「应用程序」再启动。旧版用户请先看[升级说明](docs/guide.md#安装与升级)。
+
+> 构建脚本按当前架构编译，使用本机临时签名。当前提供源码，尚未发布经 Apple 公证的安装包。
+
+## 常用操作
+
+| 想做什么 | 怎么操作 |
+| --- | --- |
+| 找回今天复制的链接 | 输入 `today: app:Safari url:`，可继续追加关键词 |
+| 从截图中提取文字 | 选中图片 → **⌘ K** →「识别图片文字 · OCR」。识别后可以按图片里的文字搜索 |
+| 复用日报模板 | **⌘ N** 新建片段，写入 `{{date}} · 今日进展`，每次使用时自动填入日期 |
+| 合并几条记录 | 按 **⌘ J** 依次标记，回车合并文本或纵向拼接图片 |
+| 整理代码和数据 | 选中文本按 **⌘ K**，搜索 JSON 格式化、去重、Base64 或 URL 编解码 |
+
+<p align="center">
+  <img src="docs/images/light-snippets.png" width="48%" alt="按分组和标签整理常用片段">
+  <img src="docs/images/dark-actions.png" width="48%" alt="深色模式下的图片快捷操作">
+</p>
+
+## 键盘速查
+
+| 快捷键 | 操作 |
+| --- | --- |
+| **⌥ V** | 呼出或隐藏面板 |
+| **← / →** · **⌘ [ / ⌘ ]** | 空搜索框时左右切换分类；已有关键词时用后一组 |
+| **↑ / ↓** · **回车** | 选择记录并使用；也可用 **⌘ 1** 至 **⌘ 9** 直接选取 |
+| **空格** · **⌥ 空格** | 开关预览；搜索时用 **⌥ 空格** |
+| **⌘ D** · **⌘ E** | 收藏或取消收藏 · 编辑内容 |
+| **⌘ K** · **Esc** | 查看当前可用操作 · 返回上一级 |
+
+更多用法见[完整快捷键表](docs/guide.md#键盘操作)、[搜索语法与图片工具](docs/guide.md#搜索图片与开发者操作)和[片段模板](docs/guide.md#片段)。
+
+## 数据保存在什么地方？
+
+| 内容 | 默认行为 | 可选设置 |
+| --- | --- | --- |
+| 剪贴板历史 | 仅内存，默认 500 条，原始数据合计上限 48 MiB | 「隐私」中开启退出后保留，使用本地 SQLite；「存储」中可另开 AES-GCM 加密 |
+| 手动保存的片段 | 本地明文 JSON，退出后保留 | 独立导入、导出和删除，不随历史清理或加密 |
+| 复制的文件 | 只保存文件引用 | 原文件移走后，引用可能失效 |
+
+复制密码或令牌前，建议从菜单栏暂停记录。忽略应用和敏感文本过滤只影响新记录，且可能漏判。[查看存储路径、加密范围与清理规则](docs/guide.md#存储与隐私)。
+
+## 开发与反馈
+
+```sh
+./test.sh       # 回归、稳定性、OCR 和界面测试
+./package.sh    # 先运行 ./build.sh，再生成本机 ZIP、DMG 和校验和
+```
+
+- [贡献指南](CONTRIBUTING.md)：源码结构、测试方法、搜索基准和提交规范。
+- [1.0 本地验收记录](RELEASE-1.0.md)：已测场景、性能对比及仍需实机验证的项目。
+- [报告问题或建议功能](https://github.com/bajiyikouchengzi/ClipLite/issues/new/choose)。涉及隐私泄露或安全问题，请[私下报告](SECURITY.md)。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 ClipLite contributors

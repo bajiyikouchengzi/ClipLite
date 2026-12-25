@@ -1,0 +1,24 @@
+name: 功能建议 / Feature request
+description: 说说你的使用场景和希望改善的操作。
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / Use case
+      description: 想完成什么？现有操作的哪一步不方便？请用虚构数据举例。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的交互 / Proposed behavior
+      description: 可以描述操作步骤、快捷键或希望增加的设置。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他考虑 / Trade-offs
+      description: 现有替代方案、对隐私或性能的影响等。

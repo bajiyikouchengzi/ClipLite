@@ -1,0 +1,367 @@
+import AppKit
+import Vision
+
+enum Position: String, CaseIterable {
+    case center = "屏幕居中"
+    case cursor = "鼠标附近"
+    case last = "上次位置"
+}
+
+enum ToolPage {
+    case actions, editor, recognizing, processing, image, snippet, deleteSnippet, tags
+}
+
+enum Command: Hashable {
+    case transform(Transformation)
+    case media(MediaTask)
+    case copy
+    case edit
+    case favorite
+    case pin
+    case ocr
+    case mark
+    case merge
+    case convert
+    case remove
+    case settings
+    case preview
+    case newSnippet
+    case saveSnippet
+    case importSnippets
+    case exportSnippets
+    case tags
+    case plain
+    case finder
+    case path
+    case clearMarks
+
+    var title: String {
+        switch self {
+        case .transform(let tool): return tool.rawValue
+        case .media(let task): return task.rawValue
+        case .copy: return "复制"
+        case .edit: return "编辑内容"
+        case .favorite: return "切换收藏"
+        case .pin: return "切换固定窗口"
+        case .ocr: return "识别图片文字 · OCR"
+        case .mark: return "切换多选标记"
+        case .merge: return "合并所选内容"
+        case .convert: return "内容转换"
+        case .remove: return "删除记录"
+        case .settings: return "偏好设置"
+        case .preview: return "切换预览"
+        case .newSnippet: return "新建片段"
+        case .saveSnippet: return "存为常用片段"
+        case .importSnippets: return "导入片段"
+        case .exportSnippets: return "导出片段"
+        case .tags: return "设置标签"
+        case .plain: return "使用纯文本"
+        case .finder: return "在访达中显示"
+        case .path: return "复制文件路径"
+        case .clearMarks: return "取消全部选择"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .transform: return "textformat"
+        case .media(.qr), .media(.scan): return "qrcode"
+        case .media: return "photo"
+        case .newSnippet, .saveSnippet: return "text.badge.plus"
+        case .importSnippets: return "square.and.arrow.down"
+        case .exportSnippets: return "square.and.arrow.up"
+        case .tags: return "tag"
+        case .plain: return "text.alignleft"
+        case .finder, .path: return "folder"
+        case .clearMarks: return "xmark.circle"
+        case .copy: return "doc.on.doc"
+        case .edit: return "pencil"
+        case .favorite: return "star"
+        case .pin: return "pin"
+        case .ocr: return "text.viewfinder"
+        case .mark: return "checkmark.circle"
+        case .merge: return "text.append"
+        case .convert: return "wand.and.stars"
+        case .remove: return "trash"
+        case .settings: return "slider.horizontal.3"
+        case .preview: return "sidebar.right"
+        }
+    }
+
+    var shortcut: String? {
+        switch self {
+        case .newSnippet: return "⌘ N"
+        case .plain: return "⌘ ↩"
+        case .copy: return "⌘ C"
+        case .edit: return "⌘ E"
+        case .favorite: return "⌘ D"
+        case .pin: return "⌘ P"
+        case .mark: return "⌘ J"
+        case .merge: return "↩"
+        case .remove: return "⌘ ⌫"
+        case .settings: return "⌘ ,"
+        case .preview: return "⌥ 空格"
+        default: return nil
+        }
+    }
+}
+
+extension PanelModel {
+    func label(for command: Command) -> String {
+        switch command {
+        case .edit where selected?.kind == .snippet: return "编辑片段"
+        case .remove where selected?.kind == .snippet: return "删除片段"
+        case .convert: return insight?.action ?? command.title
+        case .pin: return pinned ? "取消固定窗口" : "固定窗口 · 连续操作"
+        case .favorite: return selected?.favorite == true ? "取消收藏" : "添加收藏"
+        case .merge: return "合并\(autoPaste ? "粘贴" : "复制") · \(marked.count) 条"
+        case .mark: return marked.contains(where: { $0 == selectedID }) ? "取消选择" : "加入多选"
+        default: return command.title
+        }
+    }
+
+    var commands: [Command] {
+        var items: [Command] = []
+        if !marked.isEmpty {
+            if selectedItems.first?.kind == .image {
+                if marked.count > 1 { items.append(.media(.join)) }
+            } else {
+                items.append(.merge)
+                if marked.count == 2 { items.append(.transform(.diff)) }
+            }
+            items.append(.clearMarks)
+        }
+        if let clip = selected {
+            items.append(.copy)
+            if clip.editable { items += [.edit, .mark, .plain] }
+            if clip.kind == .image {
+                items += [.ocr, .media(.scan), .mark, .media(.png), .media(.jpeg), .media(.shrink)]
+            }
+            if clip.kind == .file { items += [.finder, .path] }
+            if insight != nil { items.append(.convert) }
+            if clip.editable && clip.kind != .snippet { items.append(.saveSnippet) }
+            if clip.kind != .snippet { items.append(.tags) }
+            items += [.favorite, .preview]
+            if clip.editable && clip.text.utf8.count <= 2000 { items.append(.media(.qr)) }
+        }
+        items += [.pin, .settings, .newSnippet]
+        if category == .snippet { items += [.importSnippets, .exportSnippets] }
+        if let selected, selected.editable {
+            items += Transformation.allCases.filter { $0 != .diff }.map(Command.transform)
+        }
+        if selected != nil { items.append(.remove) }
+        if actionQuery.isEmpty { return items }
+        return items.filter { label(for: $0).localizedCaseInsensitiveContains(actionQuery) }
+    }
+
+    func showActions() {
+        actionQuery = ""
+        page = .actions
+    }
+
+    func closeTools() {
+        mediaToken = UUID()
+        imageOutput = nil
+        snippetDraft = Snippet()
+        tagID = nil
+        tagText = ""
+        recognition?.cancel()
+        recognition = nil
+        page = nil
+        draft = ""
+        draftTitle = ""
+        actionQuery = ""
+        onFocus?()
+    }
+
+    func run(_ command: Command) {
+        if page != nil { closeTools() }
+        switch command {
+        case .newSnippet: beginSnippet()
+        case .importSnippets: exchangeSnippets(importing: true)
+        case .exportSnippets: exchangeSnippets(importing: false)
+        case .clearMarks: marked.removeAll()
+        case .pin:
+            pinned.toggle()
+        case .settings:
+            showSettings(true)
+        case .preview:
+            togglePreview()
+        case .merge:
+            useSelection()
+        default:
+            guard let clip = selected else { return }
+            switch command {
+            case .saveSnippet: beginSnippet(clip)
+            case .tags:
+                tagID = clip.id
+                tagText = (clip.tags ?? []).joined(separator: " ")
+                page = .tags
+            case .media(let task): performMedia(task, clip: clip)
+            case .transform(let tool): transform(tool, clip: clip)
+            case .finder: NSWorkspace.shared.activateFileViewerSelecting(clip.files)
+            case .path: onUse?(.plain(clip.files.map(\.path).joined(separator: "\n")), false)
+            case .plain:
+                if clip.editable, let output = resolve(clip) {
+                    onUse?(.plain(output.text), autoPaste)
+                }
+            case .copy: use(clip, copyOnly: true)
+            case .favorite: favorite(clip)
+            case .mark: mark(clip)
+            case .remove: remove(clip)
+            case .edit:
+                if clip.kind == .snippet {
+                    beginSnippet(clip)
+                    return
+                }
+                guard clip.editable else {
+                    flash("可编辑文本和链接，图片请先识别文字")
+                    return
+                }
+                edit(clip.text, title: "编辑内容")
+            case .ocr: recognize(clip)
+            case .convert:
+                guard let insight else { return }
+                if case .link(let url) = insight {
+                    NSWorkspace.shared.open(url)
+                } else {
+                    onUse?(.plain(insight.value), false)
+                }
+            default: break
+            }
+        }
+    }
+
+    func transform(_ tool: Transformation, clip: Clip) {
+        let pair = selectedItems
+        let first = tool == .diff ? pair.first?.text ?? "" : clip.text
+        let other = tool == .diff ? pair.last?.text : nil
+        let token = UUID()
+        mediaToken = token
+        draftTitle = tool.rawValue
+        page = .processing
+        visionQueue.async { [weak self] in
+            let output = tool.apply(first, other: other)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.mediaToken == token else { return }
+                if let output, output.utf8.count <= 1024 * 1024 {
+                    self.edit(output, title: tool.rawValue)
+                } else {
+                    self.closeTools()
+                    self.flash("格式不匹配或内容过长，请检查输入")
+                }
+            }
+        }
+    }
+
+    var selectedItems: [Clip] {
+        guard !marked.isEmpty else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
+        return marked.compactMap { byID[$0] }
+    }
+
+    func mark(_ clip: Clip) {
+        guard clip.editable || clip.kind == .image else {
+            flash("请选择文本、链接或图片")
+            return
+        }
+        if let first = selectedItems.first, (first.kind == .image) != (clip.kind == .image) {
+            flash("图片和文本请分别选择")
+            return
+        }
+        if clip.kind == .image && marked.count >= 8 && !marked.contains(clip.id) {
+            flash("一次最多拼接 8 张图片")
+            return
+        }
+        selectedID = clip.id
+        if let index = marked.firstIndex(of: clip.id) {
+            marked.remove(at: index)
+        } else {
+            marked.append(clip.id)
+        }
+    }
+
+    func useSelection(copyOnly: Bool = false) {
+        if marked.isEmpty {
+            if let selected { use(selected, copyOnly: copyOnly) }
+            return
+        }
+        // 保留用户点选顺序，合并为一次写入，避免逐条模拟粘贴造成乱序。
+        let items = selectedItems
+        if let first = items.first, first.kind == .image {
+            if items.count == 1 {
+                use(first, copyOnly: copyOnly)
+            } else {
+                performMedia(.join, clip: first)
+            }
+            return
+        }
+        var parts: [String] = []
+        var total = 0
+        for item in items {
+            guard let resolved = resolve(item) else { return }
+            total += resolved.text.utf8.count
+            guard total <= 8 * 1024 * 1024 else {
+                flash("合并结果超过 8 MB，请减少选择")
+                return
+            }
+            parts.append(resolved.text)
+        }
+        guard parts.count == marked.count else {
+            flash("所选内容已变化，请重新选择")
+            marked.removeAll()
+            return
+        }
+        let merged = parts.joined(separator: "\n")
+        marked.removeAll()
+        onUse?(.plain(merged), autoPaste && !copyOnly)
+    }
+
+    func edit(_ text: String, title: String) {
+        draft = text
+        draftTitle = title
+        page = .editor
+    }
+
+    func completeEdit(save: Bool) {
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            draft.utf8.count <= 1024 * 1024
+        else {
+            flash("请输入非空文本，大小不超过 1 MB")
+            return
+        }
+        let item = Clip.plain(draft)
+        closeTools()
+        marked.removeAll()
+        if save {
+            resetBrowser()
+            add(item, keepSelection: false)
+            flash("已另存为新记录")
+        } else {
+            onUse?(item, autoPaste)
+        }
+    }
+
+    func recognize(_ clip: Clip) {
+        guard let data = clip.data else { return }
+        let request = VNRecognizeTextRequest()
+        recognition = request
+        page = .recognizing
+        visionQueue.async { [weak self] in
+            let output = try? TextRecognition.recognize(data, request: request)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.recognition === request else { return }
+                self.recognition = nil
+                guard let output, !output.isEmpty else {
+                    self.closeTools()
+                    self.flash(output == nil ? "识别失败，请检查图片" : "图片中没有找到文字")
+                    return
+                }
+                if output.utf8.count <= 262144 {
+                    self.annotate(clip.id, text: output)
+                }
+                self.edit(output, title: "识别结果 · OCR")
+            }
+        }
+    }
+}

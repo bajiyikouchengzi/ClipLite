@@ -1,0 +1,426 @@
+import AppKit
+import SwiftUI
+import Vision
+
+enum Theme: String, CaseIterable {
+    case system = "跟随系统"
+    case light = "浅色"
+    case dark = "深色"
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+final class PanelModel: ObservableObject {
+    @Published var history = History()
+    @Published var archiveWarning = ""
+    @Published var skipSensitive = false {
+        didSet { defaults?.set(skipSensitive, forKey: "skipSensitive") }
+    }
+    @Published var encryptHistory = false {
+        didSet {
+            defaults?.set(encryptHistory, forKey: "encryptHistory")
+            if persistent { save() }
+        }
+    }
+    @Published var historyLimit = 500 {
+        didSet {
+            defaults?.set(historyLimit, forKey: "historyLimit")
+            history.limit = historyLimit
+            history.trim()
+            if persistent { save() }
+            purgeCaches()
+            refresh(keepingSelection: true)
+        }
+    }
+    @Published var snippets: [Snippet] = []
+    @Published var snippetDraft = Snippet()
+    @Published var tagText = ""
+    @Published var tagID: UUID?
+    @Published var imageOutput: Clip?
+    @Published var style = ListStyleOptions() {
+        didSet { defaults?.set(try? JSONEncoder().encode(style), forKey: "style") }
+    }
+    @Published var resumeAt: Date?
+    var resumeTimer: Timer?
+    var mediaToken = UUID()
+    var snippetFile: URL?
+    var readTemplateClipboard: (() -> String?)?
+    var storageBlocked = false
+    var snippetsBlocked = false
+    @Published var cycle = false {
+        didSet { defaults?.set(cycle, forKey: "cycle") }
+    }
+    @Published var pinned = false
+    @Published var position = Position.center {
+        didSet { defaults?.set(position.rawValue, forKey: "position") }
+    }
+    @Published var width = Layout.width {
+        didSet { defaults?.set(Double(width), forKey: "width") }
+    }
+    @Published var height = Layout.height {
+        didSet { defaults?.set(Double(height), forKey: "height") }
+    }
+    @Published var retention = 0 {
+        didSet {
+            defaults?.set(retention, forKey: "retention")
+            cleanup()
+        }
+    }
+    @Published var ignored: [String: String] = [:] {
+        didSet { defaults?.set(ignored, forKey: "ignored") }
+    }
+    @Published var marked: [UUID] = []
+    @Published var page: ToolPage?
+    @Published var draft = ""
+    @Published var draftTitle = ""
+    @Published var actionIndex = 0
+    @Published var actionQuery = "" {
+        didSet { actionIndex = 0 }
+    }
+    @Published var searching = false
+    let search = ClipSearch()
+    private var pendingSearch: DispatchWorkItem?
+    private var revision = 0
+    var recognition: VNRecognizeTextRequest?
+    let visionQueue = DispatchQueue(label: "ClipLite.vision", qos: .userInitiated)
+    private var insightID: UUID?
+    private var insightRevision: Date?
+    private var cachedInsight: Insight?
+    var insight: Insight? {
+        guard let clip = selected else { return nil }
+        if insightID != clip.id || clip.kind == .snippet && insightRevision != clip.date {
+            insightRevision = clip.date
+            insightID = clip.id
+            cachedInsight = Insight.detect(clip)
+        }
+        return cachedInsight
+    }
+    var selectingApplication = false
+    var onDrag: (() -> Void)?
+    var onPosition: (() -> Void)?
+
+    private var resetting = false
+    private(set) var highlightWords: [String] = []
+    @Published var query = "" {
+        didSet {
+            guard !resetting, query != oldValue else { return }
+            refresh()
+        }
+    }
+    @Published var category = Category.all {
+        didSet {
+            guard !resetting, category != oldValue else { return }
+            notice = ""
+            refresh()
+        }
+    }
+    @Published var results: [Clip] = []
+    @Published var selectedID: UUID?
+    @Published var expanded = false
+    @Published var settings = false
+    @Published var recording = false
+    @Published var notice = ""
+    @Published var theme = Theme.system {
+        didSet {
+            defaults?.set(theme.rawValue, forKey: "theme")
+            NSApp.appearance = theme.appearance
+        }
+    }
+    @Published var shortcut = Shortcut()
+    @Published var shortcutActive = false
+    @Published var paused = false {
+        didSet {
+            if !paused { cancelResume() }
+            defaults?.set(paused, forKey: "paused")
+            onPause?()
+        }
+    }
+    @Published var persistent = false {
+        didSet {
+            defaults?.set(persistent, forKey: "persistent")
+            save()
+        }
+    }
+    @Published var autoPaste = false {
+        didSet { defaults?.set(autoPaste, forKey: "autoPaste") }
+    }
+    let defaults: UserDefaults?
+    private let archive = Archive()
+    private var noticeTask: DispatchWorkItem?
+    var onPause: (() -> Void)?
+    var onResize: (() -> Void)?
+    var onFocus: (() -> Void)?
+    var onUse: ((Clip, Bool) -> Void)?
+    var register: ((Shortcut) -> Bool)?
+
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        guard let defaults else { return }
+        snippetFile = URL.applicationSupportDirectory.appending(path: "ClipLite/Snippets.json")
+        if let snippetFile, FileManager.default.fileExists(atPath: snippetFile.path) {
+            do {
+                snippets = try Snippet.decode(Data(contentsOf: snippetFile))
+            } catch {
+                snippetsBlocked = true
+                archiveWarning = "片段文件读取失败，已保护原文件"
+            }
+        }
+        if let data = defaults.data(forKey: "style"),
+            let options = try? JSONDecoder().decode(ListStyleOptions.self, from: data)
+        {
+            style = options
+        }
+        skipSensitive = defaults.bool(forKey: "skipSensitive")
+        encryptHistory = defaults.bool(forKey: "encryptHistory")
+        let limit = defaults.integer(forKey: "historyLimit")
+        historyLimit = [100, 500, 1000, 2000].contains(limit) ? limit : 500
+        history.limit = historyLimit
+        position = Position(rawValue: defaults.string(forKey: "position") ?? "") ?? .center
+        if defaults.object(forKey: "width") != nil {
+            width = max(530, min(820, defaults.double(forKey: "width")))
+            height = max(390, min(740, defaults.double(forKey: "height")))
+        }
+        ignored = defaults.dictionary(forKey: "ignored") as? [String: String] ?? [:]
+        retention = defaults.integer(forKey: "retention")
+        theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
+        cycle = defaults.bool(forKey: "cycle")
+        paused = defaults.bool(forKey: "paused")
+        if paused, let deadline = defaults.object(forKey: "resumeAt") as? Date {
+            if deadline > Date() {
+                pauseUntil(deadline)
+            } else {
+                paused = false
+                defaults.set(false, forKey: "paused")
+                cancelResume()
+            }
+        }
+        persistent = defaults.bool(forKey: "persistent")
+        autoPaste = defaults.bool(forKey: "autoPaste")
+        if let bytes = defaults.data(forKey: "shortcut"),
+            let saved = try? JSONDecoder().decode(Shortcut.self, from: bytes)
+        {
+            shortcut = saved
+        }
+        if persistent {
+            do {
+                history = try archive.load(limit: historyLimit)
+                if archive.encrypted { encryptHistory = true }
+                if archive.needsMigration || (encryptHistory && !archive.encrypted) {
+                    save()
+                }
+            } catch {
+                storageBlocked = true
+                archiveWarning = "历史读取失败，已停止写入，请检查钥匙串和存档"
+            }
+            cleanup()
+            refresh()
+        }
+    }
+
+    var selected: Clip? {
+        results.first { $0.id == selectedID }
+    }
+
+    func resetBrowser() {
+        resetting = true
+        if !query.isEmpty { query = "" }
+        if category != .all { category = .all }
+        resetting = false
+        refresh()
+    }
+
+    func stepCategory(_ direction: Int) {
+        let categories = Category.allCases
+        guard let index = categories.firstIndex(of: category) else { return }
+        let offset = direction % categories.count
+        category = categories[(index + offset + categories.count) % categories.count]
+    }
+
+    func refresh(keepingSelection: Bool = false) {
+        revision += 1
+        let token = revision
+        pendingSearch?.cancel()
+        pendingSearch = nil
+        search.cancel()
+        if !keepingSelection && !marked.isEmpty { marked.removeAll() }
+        let items = category == .snippet ? snippets.map(\.clip) : history.filtered(category)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        highlightWords = term.isEmpty ? [] : Array(SearchFilter(term).words.prefix(8))
+        if term.isEmpty {
+            if searching { searching = false }
+            apply(items, keep: keepingSelection)
+            return
+        }
+        // 延迟启动检索；过期回调不得覆盖较新的输入或删除操作。
+        if !searching { searching = true }
+        if !keepingSelection {
+            if !results.isEmpty { results = [] }
+            if selectedID != nil { selectedID = nil }
+        } else {
+            let ids = Set(items.map(\.id))
+            results.removeAll { !ids.contains($0.id) }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.revision == token else { return }
+            self.pendingSearch = nil
+            self.search.find(items, query: term) { [weak self] matches in
+                guard let self, self.revision == token else { return }
+                self.searching = false
+                self.apply(matches, keep: keepingSelection)
+            }
+        }
+        pendingSearch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045, execute: work)
+    }
+
+    private func apply(_ items: [Clip], keep: Bool) {
+        results = items
+        if (!keep || selected == nil) && selectedID != items.first?.id {
+            selectedID = items.first?.id
+        }
+        if !marked.isEmpty {
+            let ids = Set(items.map(\.id))
+            marked.removeAll { !ids.contains($0) }
+        }
+    }
+
+    func excluded(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return ignored[bundleID] != nil
+    }
+
+    func cleanup(now: Date = Date()) {
+        guard retention > 0,
+            let cutoff = Calendar.current.date(byAdding: .day, value: -retention, to: now),
+            history.expire(before: cutoff)
+        else { return }
+        if persistent { save() }
+        purgeCaches()
+        refresh(keepingSelection: true)
+    }
+
+    private func purgeCaches() {
+        search.prune(Set(history.entries.map(\.id)))
+        Clip.clearThumbnails()
+        insightID = nil
+        cachedInsight = nil
+    }
+
+    func save() {
+        guard defaults != nil, !storageBlocked else { return }
+        archive.sync(persistent ? history.entries : [], encrypt: encryptHistory) { [weak self] in
+            self?.archiveWarning = "历史保存失败，请检查钥匙串或目录权限"
+            self?.flash("历史保存失败，请检查钥匙串或目录权限")
+        }
+    }
+
+    func finish() {
+        archive.finish()
+    }
+
+    func add(_ item: Clip, keepSelection: Bool) {
+        let previousCount = history.entries.count
+        history.add(item)
+        if history.entries.count <= previousCount {
+            search.prune(Set(history.entries.map(\.id)))
+        }
+        if persistent { save() }
+        // 新的复制内容不会改变片段，避免打断片段的搜索或编辑。
+        if category != .snippet { refresh(keepingSelection: keepSelection) }
+    }
+
+    func favorite(_ clip: Clip) {
+        if clip.kind == .snippet {
+            var list = snippets
+            if let i = list.firstIndex(where: { $0.id == clip.id }) {
+                list[i].starred.toggle()
+                commitSnippets(list)
+            }
+            return
+        }
+        history.toggleFavorite(clip.id)
+        if persistent { save() }
+        refresh(keepingSelection: true)
+    }
+
+    func remove(_ clip: Clip) {
+        if clip.kind == .snippet {
+            snippetDraft = snippets.first { $0.id == clip.id } ?? Snippet()
+            page = .deleteSnippet
+            return
+        }
+        let replacingSelection = selectedID == clip.id
+        let index = results.firstIndex { $0.id == clip.id } ?? 0
+        history.remove(clip.id)
+        if persistent { save() }
+        refresh(keepingSelection: true)
+        if replacingSelection {
+            selectedID = results.indices.contains(index) ? results[index].id : results.last?.id
+        }
+        purgeCaches()
+    }
+
+    func clear() {
+        history = History(limit: historyLimit)
+        purgeCaches()
+        closeTools()
+        save()
+        refresh()
+    }
+
+    func move(_ delta: Int) {
+        guard !results.isEmpty else { return }
+        let index = results.firstIndex { $0.id == selectedID } ?? 0
+        let next = results[min(max(index + delta, 0), results.count - 1)].id
+        if selectedID != next { selectedID = next }
+    }
+
+    func use(_ clip: Clip, copyOnly: Bool = false) {
+        if results.contains(where: { $0.id == clip.id }) { selectedID = clip.id }
+        marked.removeAll()
+        guard let output = resolve(clip) else { return }
+        onUse?(output, autoPaste && !copyOnly)
+    }
+
+    func togglePreview() {
+        expanded.toggle()
+        defaults?.set(expanded, forKey: "previewExpanded")
+        onResize?()
+        onFocus?()
+    }
+
+    func showSettings(_ value: Bool) {
+        recording = false
+        settings = value
+        if !value { onPosition?() }
+        notice = ""
+        onResize?()
+        if !value { onFocus?() }
+    }
+
+    func setShortcut(_ value: Shortcut) {
+        recording = false
+        guard value != shortcut || !shortcutActive else { return }
+        guard register?(value) == true else {
+            flash("快捷键已被占用，请尝试其他组合")
+            return
+        }
+        shortcut = value
+        shortcutActive = true
+        defaults?.set(try? JSONEncoder().encode(value), forKey: "shortcut")
+    }
+
+    func flash(_ message: String) {
+        noticeTask?.cancel()
+        notice = message
+        let task = DispatchWorkItem { [weak self] in self?.notice = "" }
+        noticeTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: task)
+    }
+}

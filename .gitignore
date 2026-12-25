@@ -1,0 +1,26 @@
+# 本机构建、打包与测试输出
+/build/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+._*
+
+# 剪贴板历史、片段及本地调试文件
+*.clip
+*.sqlite
+*.sqlite-*
+Snippets.json
+ClipLite-Snippets.json
+*.log
+
+# 本机签名材料和环境变量
+*.p12
+*.p8
+*.key
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+!.env.example

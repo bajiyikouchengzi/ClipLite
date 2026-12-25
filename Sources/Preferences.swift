@@ -1,0 +1,335 @@
+import SwiftUI
+import ServiceManagement
+import UniformTypeIdentifiers
+
+struct SettingsContent: View {
+    @ObservedObject var model: PanelModel
+    @State private var tab = "通用"
+    @State private var confirm = false
+    @State private var login: SMAppService.Status = .notRegistered
+    @State private var updatingLogin = false
+    @State private var confirmDays: Int?
+    @State private var confirmLimit: Int?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button {
+                    model.showSettings(false)
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+                Spacer()
+                Picker("设置", selection: $tab) {
+                    ForEach(["通用", "窗口", "外观", "隐私", "存储"], id: \.self) { Text($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 332)
+                .onChange(of: tab) {
+                    model.recording = false
+                    confirmDays = nil
+                    confirmLimit = nil
+                    confirm = false
+                }
+                Spacer()
+                Keycap("Esc")
+            }
+            .padding(.horizontal, 22)
+            .frame(height: 58)
+            Divider()
+            VStack(spacing: 16) {
+                switch tab {
+                case "窗口": layout
+                case "隐私": privacy
+                case "外观": StyleSettings(model: model)
+                case "存储": storage
+                default: general
+                }
+                Spacer(minLength: 0)
+            }
+            .labeledContentStyle(DetailStyle())
+            .padding(24)
+            Divider()
+            HStack {
+                Text(model.notice.isEmpty ? status : model.notice)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if tab == "隐私" {
+                    if confirm {
+                        Button("取消") { confirm = false }
+                        Button("确认清空（含收藏）") {
+                            model.clear()
+                            confirm = false
+                        }
+                        .foregroundStyle(.red)
+                    } else {
+                        Button("清空历史") { confirm = true }
+                            .foregroundStyle(.red)
+                            .disabled(model.history.entries.isEmpty)
+                    }
+                } else {
+                    Text("ClipLite  1.0").foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 22)
+            .font(.system(size: 12))
+            .frame(height: 44)
+        }
+        .onAppear { login = SMAppService.mainApp.status }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            login = SMAppService.mainApp.status
+        }
+    }
+
+    @ViewBuilder var general: some View {
+        LabeledContent("全局呼出快捷键") {
+            Button {
+                model.recording.toggle()
+            } label: {
+                Keycap(model.recording ? "按下组合键，Esc 取消" : model.shortcut.label)
+            }
+            Button("恢复默认") { model.setShortcut(Shortcut()) }
+                .foregroundStyle(Color.accentColor)
+        }
+        Divider()
+        preference(
+            "登录时启动", "登录 Mac 后自动在菜单栏运行。",
+            Binding(
+                get: { login == .enabled || login == .requiresApproval },
+                set: updateLogin
+            )
+        )
+        .disabled(updatingLogin)
+        if login == .requiresApproval {
+            Button("前往系统设置允许登录项") { SMAppService.openSystemSettingsLoginItems() }
+                .foregroundStyle(Color.accentColor)
+        }
+        preference("回车自动粘贴", "关闭时回车仅复制；自动粘贴需要辅助功能权限。", $model.autoPaste)
+        if model.autoPaste && !AXIsProcessTrusted() {
+            Button("打开系统设置 › 辅助功能") {
+                let link = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                if let url = URL(string: link) { NSWorkspace.shared.open(url) }
+            }
+            .foregroundStyle(Color.accentColor)
+        }
+        Divider()
+        preference("连续按键选择", "按住呼出组合键的修饰键，重复按主键切换，松开后使用。", $model.cycle)
+        Text("⌘K  快捷操作　　⌘E  编辑　　⌘J  多选　　⌘P  固定窗口")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+    }
+
+    func updateLogin(_ enabled: Bool) {
+        updatingLogin = true
+        Task { @MainActor in
+            let service = SMAppService.mainApp
+            do {
+                if enabled {
+                    try service.register()
+                } else {
+                    try await service.unregister()
+                }
+            } catch {
+                model.flash("登录项更新失败：\(error.localizedDescription)")
+            }
+            login = service.status
+            updatingLogin = false
+        }
+    }
+
+    @ViewBuilder var layout: some View {
+        LabeledContent("外观") {
+            Picker("", selection: $model.theme) {
+                ForEach(Theme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 296)
+        }
+        LabeledContent("呼出位置") {
+            Picker("", selection: $model.position) {
+                ForEach(Position.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 296)
+        }
+        Divider()
+        dimension("列表宽度", $model.width, 530...820)
+        dimension("窗口高度", $model.height, 390...740)
+        HStack {
+            Text("拖动搜索框左侧的放大镜可移动窗口。")
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("恢复默认") {
+                model.width = Layout.width
+                model.height = Layout.height
+                model.position = .center
+            }
+            .foregroundStyle(Color.accentColor)
+        }
+        .font(.system(size: 12))
+        Divider()
+        preference("固定窗口", "切换应用或复制后保持可见，按 ⌘P 切换。", $model.pinned)
+    }
+
+    func dimension(_ name: String, _ value: Binding<CGFloat>, _ range: ClosedRange<CGFloat>) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Slider(value: value, in: range, step: 10).frame(width: 238)
+            Text("\(Int(value.wrappedValue)) pt")
+                .monospacedDigit()
+                .frame(width: 60, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder var privacy: some View {
+        preference("暂停记录", "不记录暂停期间复制的内容。", $model.paused)
+        preference("过滤敏感文本", "跳过带常见验证码、口令或令牌标记的新内容。", $model.skipSensitive)
+        preference("退出后保留历史", "关闭后清除磁盘历史。可在「存储」中设置加密。", $model.persistent)
+            .disabled(model.storageBlocked)
+        HStack {
+            Text("自动清理")
+            Spacer()
+            if let days = confirmDays {
+                Text("立即清除 \(days) 天前的非收藏？").foregroundStyle(.secondary)
+                Button("取消") { confirmDays = nil }
+                Button("确认") {
+                    model.retention = days
+                    confirmDays = nil
+                }
+                .foregroundStyle(.red)
+            } else {
+                Text("保留收藏").foregroundStyle(.secondary)
+                Picker(
+                    "",
+                    selection: Binding(
+                        get: { model.retention },
+                        set: { days in
+                            if days == 0 {
+                                model.retention = 0
+                            } else {
+                                confirmDays = days
+                            }
+                        }
+                    )
+                ) {
+                    ForEach([0, 1, 7, 14, 30, 90], id: \.self) { days in
+                        Text(days == 0 ? "不清理" : "保留 \(days) 天").tag(days)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 132)
+            }
+        }
+        Divider()
+        HStack {
+            Text("忽略应用")
+            Text("按前台应用判断，仅影响新记录").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button(action: chooseApp) { Label("添加应用", systemImage: "plus") }
+                .foregroundStyle(Color.accentColor)
+        }
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 8) {
+                ForEach(model.ignored.keys.sorted(), id: \.self) { id in
+                    HStack {
+                        Text(model.ignored[id] ?? id)
+                        Text(id).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            model.ignored.removeValue(forKey: id)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                    }
+                }
+                if model.ignored.isEmpty {
+                    Text("尚未添加应用").foregroundStyle(.tertiary).padding(14)
+                }
+            }
+        }
+    }
+
+    func chooseApp() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.prompt = "忽略此应用"
+        model.selectingApplication = true
+        defer {
+            model.selectingApplication = false
+            NSApp.windows.first { $0 is ClipboardPanel }?.makeKeyAndOrderFront(nil)
+        }
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        guard let id = Bundle(url: url)?.bundleIdentifier else {
+            model.flash("未找到应用标识符")
+            return
+        }
+        model.ignored[id] = url.deletingPathExtension().lastPathComponent
+    }
+
+    @ViewBuilder var storage: some View {
+        LabeledContent("历史记录上限") {
+            if let limit = confirmLimit {
+                Text("将移除超出部分，含收藏").foregroundStyle(.secondary)
+                Button("取消") { confirmLimit = nil }
+                Button("确认") {
+                    model.historyLimit = limit
+                    confirmLimit = nil
+                }.foregroundStyle(.red)
+            } else {
+                Picker(
+                    "",
+                    selection: Binding(
+                        get: { model.historyLimit },
+                        set: { value in
+                            if value < model.history.entries.count {
+                                confirmLimit = value
+                            } else {
+                                model.historyLimit = value
+                            }
+                        }
+                    )
+                ) {
+                    ForEach([100, 500, 1000, 2000], id: \.self) { value in
+                        Text("\(value) 条").tag(value)
+                    }
+                }.labelsHidden().frame(width: 130)
+            }
+        }
+        preference("加密本地历史", "持久化时使用本机钥匙串。密钥丢失将无法恢复历史。", $model.encryptHistory)
+            .disabled(model.storageBlocked)
+        Divider()
+        LabeledContent("常用片段 · \(model.snippets.count) 条") {
+            Button("导入 JSON") { model.exchangeSnippets(importing: true) }
+            Button("导出 JSON") { model.exchangeSnippets(importing: false) }
+                .disabled(model.snippets.isEmpty)
+        }
+        Text("手动保存的片段和导出文件不加密，独立于剪贴板历史。请勿保存密码和令牌。")
+            .foregroundStyle(.secondary).font(.caption)
+        if !model.archiveWarning.isEmpty {
+            Text(model.archiveWarning).foregroundStyle(.orange)
+        }
+    }
+
+    var status: String {
+        if !model.archiveWarning.isEmpty { return model.archiveWarning }
+        if !model.shortcutActive { return "快捷键不可用，请点击快捷键重新录制" }
+        return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 48 MB"
+    }
+
+    func preference(_ title: String, _ detail: String, _ value: Binding<Bool>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+    }
+}
