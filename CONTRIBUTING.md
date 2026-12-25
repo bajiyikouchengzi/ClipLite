@@ -6,7 +6,7 @@
 
 - 在 [Issues](https://github.com/bajiyikouchengzi/ClipLite/issues) 中搜索相似问题。新功能请先描述使用场景，尤其是需要新增权限、网络访问或常驻任务的改动。
 - 使用 macOS 14 或更高版本，安装 Xcode 或 Command Line Tools。在自己的 Fork 上创建分支，进入仓库根目录。
-- 无需安装第三方包或创建 Xcode 工程。脚本使用 `swiftc` 的 Swift 5 语言模式，编译当前架构。
+- 无需手动安装依赖或创建 Xcode 工程。首次运行会从 Sparkle 官方仓库下载固定版本框架并校验 SHA-256，缓存位于 `build/`。脚本使用 `swiftc` 的 Swift 5 语言模式，编译当前架构。
 
 ```sh
 git switch -c fix/category-navigation
@@ -54,7 +54,22 @@ swiftc -O Sources/History.swift Sources/Search.swift Tests/SearchPerformance.swi
 (cd build/1.0.0 && shasum -a 256 -c SHA256SUMS)
 ```
 
-本机临时签名不等于正式分发签名。公开分发前的检查项见 [1.0 验收记录](RELEASE-1.0.md)。
+本机临时签名不等于 Developer ID 签名。另见 [1.0 验收记录](RELEASE-1.0.md)。
+
+### 维护者发布正式版
+
+修改 `Support/Info.plist` 的短版本号并严格递增 `CFBundleVersion`。更新判断依据为构建号。普通贡献者无需也不应访问更新私钥。
+
+```sh
+./build.sh --universal
+./test.sh
+./package.sh
+./Support/sign-release.sh
+```
+
+最后一步仅供维护者执行，要求本机钥匙串中的 Sparkle 账号 `local.cliplite.ClipLite.updates` 与应用内的公钥匹配。妥善备份钥匙串签名密钥；不要导出到仓库、日志或发布附件。工具会校验通用 ZIP，签署 ZIP 和更新源并重新生成校验和。
+
+在对应的 `v<短版本号>` GitHub Release 草稿中同时上传通用 DMG、ZIP、`appcast.xml` 和 `SHA256SUMS`，确认远端摘要后再发布为 Latest。发布后核对最新更新源、安装包签名及检查更新结果。不要手动修改已签名文件或替换已发布的同版本构建。Fork 发行自己的版本时，请更换包标识、更新源、发布路径和签名密钥。
 
 ## 提交检查
 

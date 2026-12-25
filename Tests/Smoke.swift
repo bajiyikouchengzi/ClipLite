@@ -61,6 +61,18 @@ enum Smoke {
             return app.handlePanelKey(event)
         }
 
+        // 只验证入口和草稿保护，不触发真实的网络检查或安装。
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        app.panel.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        let check = menu.item(withTitle: "检查更新…")
+        precondition(check?.target === app && check?.action == #selector(AppDelegate.checkForUpdates))
+        model.edit("未保存的内容", title: "编辑")
+        app.checkForUpdates()
+        precondition(model.page == .editor && model.draft == "未保存的内容")
+        model.closeTools()
+        app.panel.orderOut(nil)
+
         model.add(Clip(kind: .text, text: "Swift UI"), keepSelection: false)
         model.add(Clip(kind: .text, text: "Swift CLI"), keepSelection: false)
         // 输入法处于组词状态时，候选导航应由系统处理。

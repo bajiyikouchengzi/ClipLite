@@ -4,12 +4,17 @@ cd "${0:A:h}"
 version="$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)"
 directory="$PWD/build/$version"
 app="$directory/ClipLite.app"
-output="$directory/ClipLite-$version-$(uname -m)"
+arch="$(lipo -archs "$app/Contents/MacOS/ClipLite")"
+if [[ "$arch" == *"arm64"* && "$arch" == *"x86_64"* ]]; then
+  arch="universal"
+fi
+output="$directory/ClipLite-$version-$arch"
 # 生成安装包前先核对版本，防止误打包旧的构建产物。
 [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
-codesign --verify --strict "$app"
+cmp Support/Info.plist "$app/Contents/Info.plist"
+codesign --verify --deep --strict "$app"
 plutil -lint "$app/Contents/Info.plist"
-ditto -c -k --keepParent "$app" "$output.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$output.zip"
 unzip -tq "$output.zip"
 
 # 安装镜像只包含当前签名的应用与应用程序目录快捷方式，不包含测试数据。

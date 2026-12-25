@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 import SwiftUI
 
 final class ClipboardPanel: NSPanel {
@@ -17,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var monitor: Any?
     var cleanupTimer: Timer?
     var anchor: NSPoint?
+    // 只在用户请求时初始化，常驻监听不发起更新请求。
+    private lazy var updates = SPUStandardUpdaterController(
+        startingUpdater: true,
+        updaterDelegate: nil,
+        userDriverDelegate: nil
+    )
     private var lastSource: String?
     private var returningFromPaste = false
     private var cycling = false
@@ -33,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.appearance = model.theme.appearance
         configurePanel()
         configureMenu()
+        model.onCheckUpdates = { [weak self] in self?.checkForUpdates() }
         hotkey.action = { [weak self] in self?.activateShortcut() }
         model.register = { [weak self] shortcut in self?.hotkey.register(shortcut) ?? false }
         model.shortcutActive = hotkey.register(model.shortcut)
@@ -135,7 +143,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(withTitle: pause, action: #selector(togglePause), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(
+            withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: ""
+        ).target = self
         menu.addItem(withTitle: "退出 ClipLite", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc func checkForUpdates() {
+        // 浮动面板会遮住更新提示；编辑中的草稿先交给用户保存。
+        if model.page == .editor || model.page == .snippet {
+            panel.makeKeyAndOrderFront(nil)
+            model.flash("请先保存或关闭编辑器，再检查更新")
+            return
+        }
+        model.recording = false
+        panel.orderOut(nil)
+        NSApp.activate()
+        if updates.updater.canCheckForUpdates {
+            updates.checkForUpdates(nil)
+        }
     }
 
     @objc func pauseFor(_ sender: NSMenuItem) {

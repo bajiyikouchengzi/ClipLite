@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct SettingsContent: View {
     @ObservedObject var model: PanelModel
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     @State private var tab = "通用"
     @State private var confirm = false
     @State private var login: SMAppService.Status = .notRegistered
@@ -70,7 +71,14 @@ struct SettingsContent: View {
                             .disabled(model.history.entries.isEmpty)
                     }
                 } else {
-                    Text("ClipLite  1.0").foregroundStyle(.tertiary)
+                    if let version {
+                        Text("ClipLite  \(version)").foregroundStyle(.secondary)
+                    }
+                    Button("检查更新…") {
+                        model.onCheckUpdates?()
+                    }
+                    .buttonStyle(.link)
+                    .help("从 GitHub 检查新版本，安装前会请你确认")
                 }
             }
             .padding(.horizontal, 22)

@@ -6,11 +6,31 @@ extension Smoke {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        try checkUpdatePolicy()
         try checkArchive(folder)
         try checkSnippets(folder)
         try checkSearch(png)
         try checkUtilities(png)
         print("升级迁移、加密归档、片段、搜索语法、文本处理、图片和二维码测试通过")
+    }
+
+    static func checkUpdatePolicy() throws {
+        // 正式版必须同时校验更新源和压缩包，不能因后续配置改动退回静默更新。
+        let data = try Data(contentsOf: URL(fileURLWithPath: "Support/Info.plist"))
+        guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            let encoded = info["SUPublicEDKey"] as? String,
+            let key = Data(base64Encoded: encoded)
+        else {
+            fatalError("缺少更新公钥")
+        }
+        _ = try Curve25519.Signing.PublicKey(rawRepresentation: key)
+        precondition(info["SUEnableAutomaticChecks"] as? Bool == false)
+        precondition(info["SUAllowsAutomaticUpdates"] as? Bool == false)
+        precondition(info["SUVerifyUpdateBeforeExtraction"] as? Bool == true)
+        precondition(info["SURequireSignedFeed"] as? Bool == true)
+        precondition(info["SURequireFeedBundleIdentifier"] as? Bool == true)
+        precondition(info["SUSignedFeedFailureExpirationInterval"] as? Int == 0)
+        precondition((info["SUFeedURL"] as? String)?.hasPrefix("https://") == true)
     }
 
     static func checkArchive(_ root: URL) throws {

@@ -153,6 +153,7 @@ final class PanelModel: ObservableObject {
     let defaults: UserDefaults?
     private let archive = Archive()
     private var noticeTask: DispatchWorkItem?
+    var onCheckUpdates: (() -> Void)?
     var onPause: (() -> Void)?
     var onResize: (() -> Void)?
     var onFocus: (() -> Void)?

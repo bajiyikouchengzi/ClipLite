@@ -13,7 +13,7 @@
   <key>CFBundleShortVersionString</key>
   <string>1.0.0</string>
   <key>CFBundleVersion</key>
-  <string>10</string>
+  <string>11</string>
   <key>CFBundleIconFile</key>
   <string>ClipLite</string>
   <key>CFBundleDevelopmentRegion</key>
@@ -22,6 +22,26 @@
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>SUFeedURL</key>
+  <string>https://github.com/bajiyikouchengzi/ClipLite/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key>
+  <string>kNGq4R3QzTQ1kIICZjs3TUlj8xM04JgFLthw6TvVD3E=</string>
+  <key>SUEnableAutomaticChecks</key>
+  <false/>
+  <key>SUAllowsAutomaticUpdates</key>
+  <false/>
+  <key>SUEnableSystemProfiling</key>
+  <false/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SURequireFeedBundleIdentifier</key>
+  <true/>
+  <key>SUSignedFeedFailureExpirationInterval</key>
+  <integer>0</integer>
+  <key>SUAllowsPackageUpdates</key>
+  <false/>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPasteboardUsageDescription</key>

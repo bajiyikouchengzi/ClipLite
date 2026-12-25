@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  简体中文 · <a href="README.en.md">English</a> · <a href="docs/guide.md">使用手册</a> · <a href="CONTRIBUTING.md">参与贡献</a>
+  <a href="https://github.com/bajiyikouchengzi/ClipLite/releases/latest">下载最新版</a> · 简体中文 · <a href="README.en.md">English</a> · <a href="docs/guide.md">使用手册</a> · <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
 <p align="center">
@@ -29,6 +29,20 @@
 刚复制的链接被下一次复制覆盖了？按 **⌥ V**，输入 `app:Safari url:`，选中链接后按回车，再到目标位置按 **⌘ V**。如果只记得中文读音，输入 `jtb` 也能搜到「剪贴板」。
 
 ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
+
+## 下载安装
+
+**[下载 ClipLite 1.0.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.0.0/ClipLite-1.0.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.0.0) · macOS 14+ · Apple Silicon 与 Intel 通用
+
+1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
+2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
+3. 按 **⌥ V** 呼出面板。默认回车只复制，到目标应用按 **⌘ V** 粘贴。
+
+### 检查更新
+
+从菜单栏或「设置」底部选择 **检查更新…**。发现新版本后，确认下载并选择安装和重启。安装前请保存草稿和需要保留的历史；仅在内存中的记录会随重启清空。没有更新入口的旧版需手动安装一次。
+
+更新使用 [Sparkle](https://sparkle-project.org/)，默认不在后台检查。主动检查时会连接 GitHub 获取签名更新源，确认更新后下载 ZIP，先验签再解压。不会发送剪贴板或片段内容。详见[更新与校验](docs/guide.md#更新与校验)。
 
 ## 从源码运行
 
@@ -47,7 +61,7 @@ open build/1.0.0/ClipLite.app
 - **想直接粘贴？** 开启「回车自动粘贴」，并在 macOS 中授予辅助功能权限。默认只复制，无需该权限。
 - **准备长期使用？** 退出后将生成的应用移到「应用程序」再启动。旧版用户请先看[升级说明](docs/guide.md#安装与升级)。
 
-> 构建脚本按当前架构编译，使用本机临时签名。当前提供源码，尚未发布经 Apple 公证的安装包。
+> 首次构建会下载并校验固定版本的 Sparkle。默认编译当前架构，通用版使用 `./build.sh --universal`。
 
 ## 常用操作
 
