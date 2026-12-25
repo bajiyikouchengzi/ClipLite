@@ -32,7 +32,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 ## 下载安装
 
-**[下载 ClipLite 1.1.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.1.0/ClipLite-1.1.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.1.0) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.1.1 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.1.1/ClipLite-1.1.1-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.1.1) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -44,12 +44,16 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 更新使用 [Sparkle](https://sparkle-project.org/)，默认不在后台检查。主动检查时会连接 GitHub 获取签名更新源，确认更新后下载 ZIP，先验签再解压。不会发送剪贴板或片段内容。详见[更新与校验](docs/guide.md#更新与校验)。
 
-## 1.1.0 新功能
+## 1.1.1 新功能
+
+拖动面板边缘或右下角调整整窗大小，松手后自动记住尺寸。也可以在「设置 → 窗口」用无刻度滑块调节宽高。按 **⌘ 0** 恢复默认大小，不改变呼出位置和其他偏好。[查看窗口设置说明](docs/guide.md#窗口大小)
+
+## 粘贴与历史管理
 
 - **顺序粘贴**：按 ⌘ J 依次选中多条文本或链接，按 ⌘ ⇧ J 启动，再按 ⌃ ⌥ V 逐条粘贴。
 - **纯文本与链接**：在「通用」中启用全局纯文本粘贴，或在 ⌘ K 中选择「净化链接」并预览结果。
 - **历史管理**：普通单条删除可在 5 秒内撤销。按类型、日期清理时默认保留收藏。
-- **使用引导**：新增首次启动介绍和[拖拽授权](docs/guide.md#拖拽授权)。未授权时仍可复制并手动粘贴。
+- **使用引导**：提供首次启动介绍和[拖拽授权](docs/guide.md#拖拽授权)。未授权时仍可复制并手动粘贴。
 
 ## 从源码运行
 
@@ -59,7 +63,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.1.0/ClipLite.app
+open build/1.1.1/ClipLite.app
 ```
 
 启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
@@ -90,6 +94,7 @@ open build/1.1.0/ClipLite.app
 | 快捷键 | 操作 |
 | --- | --- |
 | **⌥ V** | 呼出或隐藏面板 |
+| **⌘ 0** | 恢复默认窗口大小（590 × 466 pt，不含预览栏） |
 | **← / →** · **⌘ [ / ⌘ ]** | 空搜索框时左右切换分类；已有关键词时用后一组 |
 | **↑ / ↓** · **回车** | 选择记录并使用；也可用 **⌘ 1** 至 **⌘ 9** 直接选取 |
 | **空格** · **⌥ 空格** | 开关预览；搜索时用 **⌥ 空格** |

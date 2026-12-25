@@ -35,7 +35,16 @@ struct StyleSettings: View {
                 .labelsHidden().pickerStyle(.segmented).frame(width: 232)
             }
             LabeledContent("文字大小") {
-                Slider(value: $model.style.fontSize, in: 12...18, step: 1).frame(width: 184)
+                Slider(
+                    value: Binding(
+                        get: { model.style.fontSize },
+                        set: { size in
+                            if size.rounded() != model.style.fontSize { model.style.fontSize = size.rounded() }
+                        }
+                    ),
+                    in: 12...18
+                )
+                .frame(width: 184)
                 Text("\(Int(model.style.fontSize)) pt").monospacedDigit()
             }
             LabeledContent("强调色") {

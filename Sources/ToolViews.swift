@@ -201,3 +201,54 @@ struct ToolContent: View {
         }
     }
 }
+
+// 无标题栏窗口额外提供一小块内侧拖拽区，不占用列表和滚动条的布局空间。
+struct ResizeCorner: NSViewRepresentable {
+    final class Grip: NSView {
+        private var start: (frame: NSRect, mouse: NSPoint)?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            if #available(macOS 15.0, *) {
+                addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+            } else {
+                addCursorRect(bounds, cursor: .crosshair)
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            if event.clickCount == 2 {
+                (window.delegate as? AppDelegate)?.model.resetWindowSize()
+                return
+            }
+            start = (window.frame, window.convertPoint(toScreen: event.locationInWindow))
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let delegate = window.delegate as? AppDelegate, let start else { return }
+            // 以屏幕坐标计算位移，固定左上角，避免窗口原点变化时产生抖动。
+            let mouse = window.convertPoint(toScreen: event.locationInWindow)
+            let proposed = NSSize(
+                width: start.frame.width + mouse.x - start.mouse.x,
+                height: start.frame.height + start.mouse.y - mouse.y
+            )
+            let size = delegate.windowWillResize(window, to: proposed)
+            let rect = NSRect(
+                x: start.frame.minX, y: start.frame.maxY - size.height,
+                width: size.width, height: size.height
+            )
+            if rect != window.frame { window.setFrame(rect, display: true) }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let start else { return }
+            self.start = nil
+            (window?.delegate as? AppDelegate)?.finishResize(from: start.frame.size)
+        }
+    }
+
+    func makeNSView(context: Context) -> Grip { Grip() }
+    func updateNSView(_ view: Grip, context: Context) {}
+}

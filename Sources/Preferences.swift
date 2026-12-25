@@ -5,12 +5,13 @@ import UniformTypeIdentifiers
 struct SettingsContent: View {
     @ObservedObject var model: PanelModel
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    @State private var tab = "通用"
+    @State var tab = "通用"
     @State private var cleaning = false
     @State private var login: SMAppService.Status = .notRegistered
     @State private var updatingLogin = false
     @State private var confirmDays: Int?
     @State private var confirmLimit: Int?
+    @State private var draftSize: NSSize?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,20 +40,23 @@ struct SettingsContent: View {
             .padding(.horizontal, 22)
             .frame(height: 58)
             Divider()
-            VStack(spacing: tab == "通用" ? 13 : 16) {
-                switch tab {
-                case "窗口": layout
-                case "隐私" where cleaning:
-                    HistoryCleanupView(model: model) { cleaning = false }
-                case "隐私": privacy
-                case "外观": StyleSettings(model: model)
-                case "存储": storage
-                default: general
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: tab == "通用" ? 13 : 16) {
+                    switch tab {
+                    case "窗口": layout
+                    case "隐私" where cleaning:
+                        HistoryCleanupView(model: model) { cleaning = false }
+                    case "隐私": privacy
+                    case "外观": StyleSettings(model: model)
+                    case "存储": storage
+                    default: general
+                    }
                 }
-                Spacer(minLength: 0)
+                .labeledContentStyle(DetailStyle())
+                .padding(24)
             }
-            .labeledContentStyle(DetailStyle())
-            .padding(24)
+            .id(cleaning ? "清理历史" : tab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
                 Text(model.notice.isEmpty ? status : model.notice)
@@ -191,29 +195,57 @@ struct SettingsContent: View {
             .frame(width: 296)
         }
         Divider()
-        dimension("列表宽度", $model.width, 530...820)
-        dimension("窗口高度", $model.height, 390...740)
         HStack {
-            Text("拖动搜索框左侧的放大镜可移动窗口。")
-                .foregroundStyle(.secondary)
+            Text("窗口大小").fontWeight(.medium)
             Spacer()
-            Button("恢复默认") {
-                model.width = Layout.width
-                model.height = Layout.height
-                model.position = .center
+            Button {
+                model.resetWindowSize()
+            } label: {
+                HStack(spacing: 6) {
+                    Label("恢复默认大小", systemImage: "arrow.counterclockwise")
+                    Keycap("⌘ 0")
+                }
             }
             .foregroundStyle(Color.accentColor)
+            .help("恢复为 \(Int(Layout.width)) × \(Int(Layout.height)) pt，保留呼出位置和其他偏好")
         }
-        .font(.system(size: 12))
+        dimension("宽度", \.width, Layout.widthRange)
+        dimension("高度", \.height, Layout.heightRange)
+        Text("拖动边缘或四角调整大小，拖动放大镜移动窗口。预览栏额外占宽 \(Int(Layout.preview)) pt。")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         Divider()
         preference("固定窗口", "切换应用或复制后保持可见，按 ⌘P 切换。", $model.pinned)
     }
 
-    func dimension(_ name: String, _ value: Binding<CGFloat>, _ range: ClosedRange<CGFloat>) -> some View {
-        HStack {
+    private func dimension(
+        _ name: String, _ axis: WritableKeyPath<NSSize, CGFloat>, _ range: ClosedRange<CGFloat>
+    ) -> some View {
+        let value = Binding<CGFloat>(
+            get: { (draftSize ?? model.windowSize)[keyPath: axis] },
+            set: { newValue in
+                var size = draftSize ?? model.windowSize
+                size[keyPath: axis] = newValue.rounded()
+                if draftSize != nil {
+                    draftSize = size
+                } else {
+                    model.setWindowSize(size)
+                }
+            }
+        )
+        return HStack(spacing: 14) {
             Text(name)
-            Spacer()
-            Slider(value: value, in: range, step: 10).frame(width: 238)
+            // 连续滑轨不绘制密集刻度；拖动时只预览整数值，松手后再调整窗口。
+            Slider(value: value, in: range) { editing in
+                if editing {
+                    draftSize = model.windowSize
+                } else if let size = draftSize {
+                    draftSize = nil
+                    model.setWindowSize(size)
+                }
+            }
+            .accessibilityLabel("窗口" + name)
             Text("\(Int(value.wrappedValue)) pt")
                 .monospacedDigit()
                 .frame(width: 60, alignment: .trailing)
@@ -267,23 +299,21 @@ struct SettingsContent: View {
             Button(action: chooseApp) { Label("添加应用", systemImage: "plus") }
                 .foregroundStyle(Color.accentColor)
         }
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 8) {
-                ForEach(model.ignored.keys.sorted(), id: \.self) { id in
-                    HStack {
-                        Text(model.ignored[id] ?? id)
-                        Text(id).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            model.ignored.removeValue(forKey: id)
-                        } label: {
-                            Image(systemName: "minus.circle")
-                        }
+        LazyVStack(spacing: 8) {
+            ForEach(model.ignored.keys.sorted(), id: \.self) { id in
+                HStack {
+                    Text(model.ignored[id] ?? id)
+                    Text(id).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        model.ignored.removeValue(forKey: id)
+                    } label: {
+                        Image(systemName: "minus.circle")
                     }
                 }
-                if model.ignored.isEmpty {
-                    Text("尚未添加应用").foregroundStyle(.tertiary).padding(14)
-                }
+            }
+            if model.ignored.isEmpty {
+                Text("尚未添加应用").foregroundStyle(.tertiary).padding(14)
             }
         }
     }

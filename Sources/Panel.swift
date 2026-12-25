@@ -5,6 +5,16 @@ enum Layout {
     static let preview: CGFloat = 326
     static let height: CGFloat = 466
     static let radius: CGFloat = 20
+    static let defaultSize = NSSize(width: width, height: height)
+    static let widthRange: ClosedRange<CGFloat> = 530...1000
+    static let heightRange: ClosedRange<CGFloat> = 390...900
+
+    static func boundedSize(_ size: NSSize) -> NSSize {
+        NSSize(
+            width: min(widthRange.upperBound, max(widthRange.lowerBound, size.width.rounded())),
+            height: min(heightRange.upperBound, max(heightRange.lowerBound, size.height.rounded()))
+        )
+    }
 }
 
 struct Glass: NSViewRepresentable {
@@ -524,6 +534,11 @@ struct PanelContent: View {
                 .strokeBorder(.white.opacity(scheme == .dark ? 0.24 : 0.7), lineWidth: 1)
                 .allowsHitTesting(false)
         }
+        .overlay(alignment: .bottomTrailing) {
+            ResizeCorner()
+                .frame(width: 22, height: 20)
+                .help("拖动调整大小，双击恢复默认大小")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in
             if model.page == nil && !model.settings { searchFocused = true }
         }
@@ -636,7 +651,7 @@ struct PanelContent: View {
                 .resizable()
                 .frame(width: 16, height: 16)
                 .accessibilityHidden(true)
-            if model.width >= 560 || model.expanded {
+            if model.windowSize.width >= 560 || model.expanded {
                 Text("ClipLite").font(.system(size: 13, weight: .semibold))
             }
             Divider().frame(height: 14)
@@ -710,7 +725,8 @@ struct PanelContent: View {
         }
         .font(.system(size: 12))
         .lineLimit(1)
-        .padding(.horizontal, 18)
+        .padding(.leading, 18)
+        .padding(.trailing, 22)
         .frame(height: 44)
     }
 }

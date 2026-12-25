@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var cleanupTimer: Timer?
     private var accessGuide: AccessibilityGuide?
     var anchor: NSPoint?
+    var liveResizeStart: NSSize?
     // 只在用户请求时初始化，常驻监听不发起更新请求。
     private lazy var updates = SPUStandardUpdaterController(
         startingUpdater: true,
@@ -106,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func configurePanel() {
         panel = ClipboardPanel(
             contentRect: NSRect(x: 0, y: 0, width: Layout.width, height: Layout.height),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -469,11 +470,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func handlePanelKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if model.welcome {
-            guard flags.isEmpty, [36, 53, 76].contains(event.keyCode) else { return false }
-            model.finishWelcome()
-            return true
-        }
         if model.recording {
             if event.keyCode == 53 {
                 model.recording = false
@@ -491,6 +487,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // 中文输入法正在选词时，把方向键、回车和空格留给输入法。
         if let editor = panel.firstResponder as? NSTextView, editor.hasMarkedText() {
             return false
+        }
+        if flags == .command && key == "0" {
+            model.resetWindowSize()
+            return true
+        }
+        if model.welcome {
+            guard flags.isEmpty, [36, 53, 76].contains(event.keyCode) else { return false }
+            model.finishWelcome()
+            return true
         }
         if model.page != nil {
             return handleToolKey(event, flags: flags, key: key)

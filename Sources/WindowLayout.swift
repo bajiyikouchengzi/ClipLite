@@ -8,7 +8,7 @@ extension AppDelegate {
         let saved = model.defaults?.string(forKey: "panelCenter").map(NSPointFromString)
         switch model.position {
         case .cursor:
-            anchor = NSPoint(x: mouse.x, y: mouse.y - model.height / 2 + 30)
+            anchor = NSPoint(x: mouse.x, y: mouse.y - model.windowSize.height / 2 + 30)
         case .last:
             if let saved, NSScreen.screens.contains(where: { $0.visibleFrame.contains(saved) }) {
                 anchor = saved
@@ -37,16 +37,44 @@ extension AppDelegate {
         guard let center = anchor else { return }
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? panel.screen ?? NSScreen.main
         guard let bounds = screen?.visibleFrame else { return }
-        let width = model.settings ? Layout.width : model.width + (model.expanded ? Layout.preview : 0)
-        let height = model.settings ? Layout.height : model.height
         let rect = Self.fittedFrame(
-            size: NSSize(width: width, height: height),
+            size: NSSize(width: model.windowSize.width + model.previewWidth, height: model.windowSize.height),
             center: center,
             screen: bounds
         )
         let motion = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.setFrame(rect, display: true, animate: motion)
         panel.invalidateShadow()
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        liveResizeStart = panel.frame.size
+    }
+
+    func windowWillResize(_ sender: NSWindow, to proposed: NSSize) -> NSSize {
+        let extra = model.previewWidth
+        let base = Layout.boundedSize(NSSize(width: proposed.width - extra, height: proposed.height))
+        let size = NSSize(width: base.width + extra, height: base.height)
+        guard let bounds = sender.screen?.visibleFrame.insetBy(dx: 8, dy: 8) else { return size }
+        return NSSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let start = liveResizeStart else { return }
+        liveResizeStart = nil
+        finishResize(from: start)
+    }
+
+    func finishResize(from start: NSSize) {
+        let frame = panel.frame
+        guard start != frame.size else { return }
+
+        // 仅在用户松手后写入偏好。预览列不计入基础宽度，未拖动的轴保留原值。
+        var size = model.windowSize
+        if frame.width != start.width { size.width = frame.width - model.previewWidth }
+        if frame.height != start.height { size.height = frame.height }
+        model.setWindowSize(size, apply: false)
+        didDrag()
     }
 
     func didDrag() {

@@ -24,6 +24,7 @@ enum Command: Hashable {
     case convert
     case remove
     case settings
+    case resetSize
     case preview
     case newSnippet
     case saveSnippet
@@ -51,6 +52,7 @@ enum Command: Hashable {
         case .merge: return "合并所选内容"
         case .convert: return "内容转换"
         case .remove: return "删除记录"
+        case .resetSize: return "恢复默认窗口大小"
         case .settings: return "偏好设置"
         case .preview: return "切换预览"
         case .newSnippet: return "新建片段"
@@ -92,6 +94,7 @@ enum Command: Hashable {
         case .merge: return "text.append"
         case .convert: return "wand.and.stars"
         case .remove: return "trash"
+        case .resetSize: return "arrow.counterclockwise"
         case .settings: return "slider.horizontal.3"
         case .preview: return "sidebar.right"
         }
@@ -109,6 +112,7 @@ enum Command: Hashable {
         case .mark: return "⌘ J"
         case .merge: return "↩"
         case .remove: return "⌘ ⌫"
+        case .resetSize: return "⌘ 0"
         case .settings: return "⌘ ,"
         case .preview: return "⌥ 空格"
         default: return nil
@@ -156,7 +160,7 @@ extension PanelModel {
             items += [.favorite, .preview]
             if clip.editable && clip.text.utf8.count <= 2000 { items.append(.media(.qr)) }
         }
-        items += [.pin, .settings, .newSnippet]
+        items += [.pin, .settings, .resetSize, .newSnippet]
         if category == .snippet { items += [.importSnippets, .exportSnippets] }
         if let selected, selected.editable {
             items += Transformation.allCases.filter { $0 != .diff }.map(Command.transform)
@@ -197,6 +201,7 @@ extension PanelModel {
         case .clearMarks: marked.removeAll()
         case .pin:
             pinned.toggle()
+        case .resetSize: resetWindowSize()
         case .settings:
             showSettings(true)
         case .preview:

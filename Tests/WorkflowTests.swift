@@ -212,3 +212,67 @@ extension Smoke {
         try render("cleanup.png")
     }
 }
+
+extension Smoke {
+    static func checkWindowSize() throws {
+        // 只使用隔离的尺寸偏好和命名剪贴板，不读取用户的历史或片段。
+        let suite = "ClipLite.WindowTest." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(687.0, forKey: "width")
+        precondition(PanelModel.savedWindowSize(from: preferences) == NSSize(width: 687, height: 466))
+        preferences.set(1200.0, forKey: "width")
+        preferences.set(100.0, forKey: "height")
+        precondition(PanelModel.savedWindowSize(from: preferences) == NSSize(width: 1000, height: 390))
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = PanelModel(defaults: nil)
+        let app = AppDelegate(model: model, board: board)
+        app.configurePanel()
+        let window = app.panel!
+        precondition(window.styleMask.contains(.resizable))
+        model.pinned = true
+        model.position = .last
+        model.expanded = true
+        window.setContentSize(NSSize(width: 916, height: 466))
+        app.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification))
+        window.setContentSize(NSSize(width: 1012, height: 530))
+        precondition(model.windowSize == Layout.defaultSize)
+        app.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification))
+        precondition(model.windowSize == NSSize(width: 686, height: 530))
+        precondition(model.previewWidth == 326)
+
+        model.showSettings(true)
+        precondition(model.previewWidth == 0)
+        let compact = app.windowWillResize(window, to: NSSize(width: 240, height: 250))
+        precondition(compact == NSSize(width: 530, height: 390))
+        window.setContentSize(compact)
+        app.finishResize(from: NSSize(width: 686, height: 530))
+        precondition(model.windowSize == compact)
+        model.run(.resetSize)
+        precondition(model.windowSize == Layout.defaultSize)
+        precondition(model.expanded && model.pinned && model.position == .last)
+        model.showSettings(false)
+        precondition(model.previewWidth == 326 && model.windowSize.width == Layout.width)
+
+        // 检查窗口页本身，确保宽高滑块和恢复按钮能在默认大小下显示。
+        let settings = SettingsContent(model: model, tab: "窗口")
+        let host = NSHostingView(
+            rootView: settings.buttonStyle(.plain).background(Color(nsColor: .windowBackgroundColor))
+        )
+        host.sizingOptions = []
+        window.contentView = host
+        window.appearance = Theme.light.appearance
+        window.setContentSize(Layout.defaultSize)
+        window.setFrameOrigin(NSPoint(x: -12000, y: -11000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let rep = bitmap.converting(to: .sRGB, renderingIntent: .default)!
+        try rep.representation(using: .png, properties: [:])!.write(to: output.appending(path: "window-size.png"))
+        print("窗口：尺寸边界、旧偏好、预览宽度、松手保存及还原通过")
+    }
+}

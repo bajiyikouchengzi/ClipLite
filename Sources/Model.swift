@@ -83,12 +83,9 @@ final class PanelModel: ObservableObject {
     @Published var position = Position.center {
         didSet { defaults?.set(position.rawValue, forKey: "position") }
     }
-    @Published var width = Layout.width {
-        didSet { defaults?.set(Double(width), forKey: "width") }
-    }
-    @Published var height = Layout.height {
-        didSet { defaults?.set(Double(height), forKey: "height") }
-    }
+    @Published private(set) var windowSize = Layout.defaultSize
+    var previewWidth: CGFloat { expanded && !settings ? Layout.preview : 0 }
+
     @Published var retention = 0 {
         didSet {
             discardUndo()
@@ -235,10 +232,7 @@ final class PanelModel: ObservableObject {
         historyLimit = [100, 500, 1000, 2000].contains(limit) ? limit : 500
         history.limit = historyLimit
         position = Position(rawValue: defaults.string(forKey: "position") ?? "") ?? .center
-        if defaults.object(forKey: "width") != nil {
-            width = max(530, min(820, defaults.double(forKey: "width")))
-            height = max(390, min(740, defaults.double(forKey: "height")))
-        }
+        windowSize = Self.savedWindowSize(from: defaults)
         ignored = defaults.dictionary(forKey: "ignored") as? [String: String] ?? [:]
         retention = defaults.integer(forKey: "retention")
         theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
@@ -487,6 +481,26 @@ final class PanelModel: ObservableObject {
         marked.removeAll()
         guard let output = resolve(clip) else { return }
         onUse?(output, canPaste && !copyOnly)
+    }
+
+    static func savedWindowSize(from defaults: UserDefaults) -> NSSize {
+        // 兼容旧版宽高键；单个字段缺失时仅回退对应的维度。
+        let width = defaults.object(forKey: "width") as? Double ?? Layout.width
+        let height = defaults.object(forKey: "height") as? Double ?? Layout.height
+        return Layout.boundedSize(NSSize(width: width, height: height))
+    }
+
+    func setWindowSize(_ proposed: NSSize, apply: Bool = true) {
+        let size = Layout.boundedSize(proposed)
+        guard size != windowSize else { return }
+        windowSize = size
+        defaults?.set(Double(size.width), forKey: "width")
+        defaults?.set(Double(size.height), forKey: "height")
+        if apply { onResize?() }
+    }
+
+    func resetWindowSize() {
+        setWindowSize(Layout.defaultSize)
     }
 
     func togglePreview() {

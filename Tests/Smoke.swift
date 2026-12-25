@@ -29,6 +29,7 @@ enum Smoke {
         }
         try checkAccessibilityGuide()
         try checkWorkflows()
+        try checkWindowSize()
         try checkStability()
         try checkHistory(png)
         checkKeys()
@@ -121,6 +122,9 @@ enum Smoke {
         waitForSearch(model)
         precondition(key(49, " ", flags: .option) && !model.expanded)
         precondition(key(43, ",", flags: .command) && model.settings)
+        model.setWindowSize(NSSize(width: 640, height: 502))
+        precondition(key(29, "0", flags: .command))
+        precondition(model.windowSize == Layout.defaultSize && model.settings)
         precondition(!key(124, "") && model.category == .all)
         model.register = { _ in false }
         model.recording = true
