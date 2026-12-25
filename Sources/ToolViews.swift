@@ -191,7 +191,7 @@ struct ToolContent: View {
                 } label: {
                     HStack {
                         Keycap("⌘ ↩")
-                        Text(model.autoPaste ? "粘贴" : "复制")
+                        Text(model.canPaste ? "粘贴" : "复制")
                     }
                 }
             }

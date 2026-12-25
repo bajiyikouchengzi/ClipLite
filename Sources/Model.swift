@@ -18,6 +18,28 @@ enum Theme: String, CaseIterable {
 
 final class PanelModel: ObservableObject {
     @Published var history = History()
+    @Published private(set) var deletion: RecentDeletion?
+    private var undoTimeout: DispatchWorkItem?
+    private(set) var undoKeyAvailable = false
+    @Published var welcome = false
+    @Published var accessibilityGranted = false
+    var canPaste: Bool { autoPaste && accessibilityGranted }
+    var hasWelcomePending: Bool {
+        guard let defaults else { return false }
+        return !defaults.bool(forKey: "welcomeSeen")
+    }
+
+    func finishWelcome() {
+        welcome = false
+        defaults?.set(true, forKey: "welcomeSeen")
+        onFocus?()
+    }
+
+    func refreshAccess() {
+        let granted = AXIsProcessTrusted()
+        if granted != accessibilityGranted { accessibilityGranted = granted }
+    }
+
     @Published var archiveWarning = ""
     @Published var skipSensitive = false {
         didSet { defaults?.set(skipSensitive, forKey: "skipSensitive") }
@@ -31,6 +53,7 @@ final class PanelModel: ObservableObject {
     @Published var historyLimit = 500 {
         didSet {
             defaults?.set(historyLimit, forKey: "historyLimit")
+            discardUndo()
             history.limit = historyLimit
             history.trim()
             if persistent { save() }
@@ -68,6 +91,7 @@ final class PanelModel: ObservableObject {
     }
     @Published var retention = 0 {
         didSet {
+            discardUndo()
             defaults?.set(retention, forKey: "retention")
             cleanup()
         }
@@ -109,7 +133,9 @@ final class PanelModel: ObservableObject {
     private(set) var highlightWords: [String] = []
     @Published var query = "" {
         didSet {
-            guard !resetting, query != oldValue else { return }
+            guard query != oldValue else { return }
+            undoKeyAvailable = false
+            guard !resetting else { return }
             refresh()
         }
     }
@@ -124,7 +150,18 @@ final class PanelModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var expanded = false
     @Published var settings = false
-    @Published var recording = false
+    @Published var recording = false {
+        didSet {
+            if !recording && recordingPlain { recordingPlain = false }
+        }
+    }
+    @Published var recordingPlain = false
+    @Published var plainShortcut: Shortcut?
+    @Published var plainActive = false
+    @Published var sequence: PasteSequence?
+    var registerPlain: ((Shortcut?) -> Bool)?
+    var registerSequence: ((Bool) -> Bool)?
+    var onSequenceChange: (() -> Void)?
     @Published var notice = ""
     @Published var theme = Theme.system {
         didSet {
@@ -136,13 +173,19 @@ final class PanelModel: ObservableObject {
     @Published var shortcutActive = false
     @Published var paused = false {
         didSet {
-            if !paused { cancelResume() }
+            if paused {
+                discardUndo()
+                stopSequence()
+            } else {
+                cancelResume()
+            }
             defaults?.set(paused, forKey: "paused")
             onPause?()
         }
     }
     @Published var persistent = false {
         didSet {
+            discardUndo()
             defaults?.set(persistent, forKey: "persistent")
             save()
         }
@@ -153,6 +196,7 @@ final class PanelModel: ObservableObject {
     let defaults: UserDefaults?
     private let archive = Archive()
     private var noticeTask: DispatchWorkItem?
+    var onRequestAccess: (() -> Void)?
     var onCheckUpdates: (() -> Void)?
     var onPause: (() -> Void)?
     var onResize: (() -> Void)?
@@ -163,6 +207,14 @@ final class PanelModel: ObservableObject {
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
         guard let defaults else { return }
+        // 旧版已经有使用偏好的用户不强制重看欢迎页。
+        if defaults.object(forKey: "welcomeSeen") == nil,
+            ["shortcut", "autoPaste", "persistent", "historyLimit", "style", "position"].contains(where: {
+                defaults.object(forKey: $0) != nil
+            })
+        {
+            defaults.set(true, forKey: "welcomeSeen")
+        }
         snippetFile = URL.applicationSupportDirectory.appending(path: "ClipLite/Snippets.json")
         if let snippetFile, FileManager.default.fileExists(atPath: snippetFile.path) {
             do {
@@ -208,6 +260,9 @@ final class PanelModel: ObservableObject {
         {
             shortcut = saved
         }
+        if let bytes = defaults.data(forKey: "plainShortcut") {
+            plainShortcut = try? JSONDecoder().decode(Shortcut.self, from: bytes)
+        }
         if persistent {
             do {
                 history = try archive.load(limit: historyLimit)
@@ -244,6 +299,7 @@ final class PanelModel: ObservableObject {
     }
 
     func refresh(keepingSelection: Bool = false) {
+        checkSequence()
         revision += 1
         let token = revision
         pendingSearch?.cancel()
@@ -301,6 +357,7 @@ final class PanelModel: ObservableObject {
             let cutoff = Calendar.current.date(byAdding: .day, value: -retention, to: now),
             history.expire(before: cutoff)
         else { return }
+        discardUndo()
         if persistent { save() }
         purgeCaches()
         refresh(keepingSelection: true)
@@ -333,7 +390,11 @@ final class PanelModel: ObservableObject {
         }
         if persistent { save() }
         // 新的复制内容不会改变片段，避免打断片段的搜索或编辑。
-        if category != .snippet { refresh(keepingSelection: keepSelection) }
+        if category != .snippet {
+            refresh(keepingSelection: keepSelection)
+        } else {
+            checkSequence()
+        }
     }
 
     func favorite(_ clip: Clip) {
@@ -350,12 +411,16 @@ final class PanelModel: ObservableObject {
         refresh(keepingSelection: true)
     }
 
-    func remove(_ clip: Clip) {
+    func remove(_ clip: Clip, allowUndo: Bool = true) {
         if clip.kind == .snippet {
             snippetDraft = snippets.first { $0.id == clip.id } ?? Snippet()
             page = .deleteSnippet
             return
         }
+        guard let position = history.entries.firstIndex(where: { $0.id == clip.id }) else { return }
+        discardUndo()
+        let original = history.entries[position]
+        let nextID = history.entries.indices.contains(position + 1) ? history.entries[position + 1].id : nil
         let replacingSelection = selectedID == clip.id
         let index = results.firstIndex { $0.id == clip.id } ?? 0
         history.remove(clip.id)
@@ -365,14 +430,49 @@ final class PanelModel: ObservableObject {
             selectedID = results.indices.contains(index) ? results[index].id : results.last?.id
         }
         purgeCaches()
+        // 仅短暂保留最近一次删除；显式永久删除和识别为敏感的文本不留撤销副本。
+        guard allowUndo, !original.possiblySensitive else {
+            flash("已永久删除")
+            return
+        }
+        notice = ""
+        deletion = RecentDeletion(clip: original, nextID: nextID, expires: Date().addingTimeInterval(5))
+        undoKeyAvailable = query.isEmpty
+        let task = DispatchWorkItem { [weak self] in self?.discardUndo() }
+        undoTimeout = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: task)
     }
 
-    func clear() {
-        history = History(limit: historyLimit)
+    private func discardUndo() {
+        undoTimeout?.cancel()
+        undoTimeout = nil
+        deletion = nil
+        undoKeyAvailable = false
+    }
+
+    func undoDeletion(now: Date = Date()) {
+        guard let deleted = deletion else { return }
+        discardUndo()
+        guard now < deleted.expires, history.restore(deleted) else {
+            flash("撤销已过期、记录已存在或容量不足")
+            return
+        }
+        if persistent { save() }
+        refresh(keepingSelection: true)
+        if results.contains(where: { $0.id == deleted.clip.id }) { selectedID = deleted.clip.id }
+        flash("已恢复记录")
+    }
+
+    func clear(ids: Set<UUID>? = nil, includeFavorites: Bool = false) {
+        discardUndo()
+        stopSequence()
+        let targets = ids ?? Set(history.entries.map(\.id))
+        let removed = history.remove(ids: targets, includeFavorites: includeFavorites)
         purgeCaches()
         closeTools()
-        save()
+        if persistent { save() }
         refresh()
+        flash("已清理 \(removed) 条历史")
     }
 
     func move(_ delta: Int) {
@@ -386,7 +486,7 @@ final class PanelModel: ObservableObject {
         if results.contains(where: { $0.id == clip.id }) { selectedID = clip.id }
         marked.removeAll()
         guard let output = resolve(clip) else { return }
-        onUse?(output, autoPaste && !copyOnly)
+        onUse?(output, canPaste && !copyOnly)
     }
 
     func togglePreview() {
@@ -408,6 +508,10 @@ final class PanelModel: ObservableObject {
     func setShortcut(_ value: Shortcut) {
         recording = false
         guard value != shortcut || !shortcutActive else { return }
+        guard !value.isSystemPaste, !value.matches(.next), plainShortcut?.matches(value) != true else {
+            flash("请避开 ⌘V、顺序粘贴键和纯文本快捷键")
+            return
+        }
         guard register?(value) == true else {
             flash("快捷键已被占用，请尝试其他组合")
             return

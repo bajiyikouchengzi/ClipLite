@@ -34,6 +34,9 @@ enum Command: Hashable {
     case finder
     case path
     case clearMarks
+    case startSequence
+    case stopSequence
+    case cleanLink
 
     var title: String {
         switch self {
@@ -59,6 +62,9 @@ enum Command: Hashable {
         case .finder: return "在访达中显示"
         case .path: return "复制文件路径"
         case .clearMarks: return "取消全部选择"
+        case .startSequence: return "顺序粘贴 · 用 ⌃⌥ V 逐条粘贴"
+        case .stopSequence: return "结束顺序粘贴"
+        case .cleanLink: return "净化链接 · 移除跟踪参数"
         }
     }
 
@@ -74,6 +80,9 @@ enum Command: Hashable {
         case .plain: return "text.alignleft"
         case .finder, .path: return "folder"
         case .clearMarks: return "xmark.circle"
+        case .startSequence: return "list.number"
+        case .stopSequence: return "stop.circle"
+        case .cleanLink: return "link"
         case .copy: return "doc.on.doc"
         case .edit: return "pencil"
         case .favorite: return "star"
@@ -90,6 +99,7 @@ enum Command: Hashable {
 
     var shortcut: String? {
         switch self {
+        case .startSequence: return "⌘⇧ J"
         case .newSnippet: return "⌘ N"
         case .plain: return "⌘ ↩"
         case .copy: return "⌘ C"
@@ -114,18 +124,19 @@ extension PanelModel {
         case .convert: return insight?.action ?? command.title
         case .pin: return pinned ? "取消固定窗口" : "固定窗口 · 连续操作"
         case .favorite: return selected?.favorite == true ? "取消收藏" : "添加收藏"
-        case .merge: return "合并\(autoPaste ? "粘贴" : "复制") · \(marked.count) 条"
+        case .merge: return "合并\(canPaste ? "粘贴" : "复制") · \(marked.count) 条"
         case .mark: return marked.contains(where: { $0 == selectedID }) ? "取消选择" : "加入多选"
         default: return command.title
         }
     }
 
     var commands: [Command] {
-        var items: [Command] = []
+        var items: [Command] = sequence == nil ? [] : [.stopSequence]
         if !marked.isEmpty {
             if selectedItems.first?.kind == .image {
                 if marked.count > 1 { items.append(.media(.join)) }
             } else {
+                if canStartSequence { items.append(.startSequence) }
                 items.append(.merge)
                 if marked.count == 2 { items.append(.transform(.diff)) }
             }
@@ -133,6 +144,7 @@ extension PanelModel {
         }
         if let clip = selected {
             items.append(.copy)
+            if clip.kind == .link { items.append(.cleanLink) }
             if clip.editable { items += [.edit, .mark, .plain] }
             if clip.kind == .image {
                 items += [.ocr, .media(.scan), .mark, .media(.png), .media(.jpeg), .media(.shrink)]
@@ -180,6 +192,8 @@ extension PanelModel {
         case .newSnippet: beginSnippet()
         case .importSnippets: exchangeSnippets(importing: true)
         case .exportSnippets: exchangeSnippets(importing: false)
+        case .startSequence: startSequence()
+        case .stopSequence: stopSequence()
         case .clearMarks: marked.removeAll()
         case .pin:
             pinned.toggle()
@@ -192,6 +206,12 @@ extension PanelModel {
         default:
             guard let clip = selected else { return }
             switch command {
+            case .cleanLink:
+                guard clip.kind == .link, let clean = LinkCleaner.clean(clip.text) else {
+                    flash("没有可安全移除的跟踪参数")
+                    return
+                }
+                edit(clean, title: "净化链接")
             case .saveSnippet: beginSnippet(clip)
             case .tags:
                 tagID = clip.id
@@ -203,7 +223,7 @@ extension PanelModel {
             case .path: onUse?(.plain(clip.files.map(\.path).joined(separator: "\n")), false)
             case .plain:
                 if clip.editable, let output = resolve(clip) {
-                    onUse?(.plain(output.text), autoPaste)
+                    onUse?(.plain(output.text), canPaste)
                 }
             case .copy: use(clip, copyOnly: true)
             case .favorite: favorite(clip)
@@ -252,6 +272,13 @@ extension PanelModel {
                 }
             }
         }
+    }
+
+    var canStartSequence: Bool {
+        guard marked.count > 1, let first = marked.first,
+            let clip = results.first(where: { $0.id == first })
+        else { return false }
+        return clip.kind == .text || clip.kind == .link
     }
 
     var selectedItems: [Clip] {
@@ -314,7 +341,7 @@ extension PanelModel {
         }
         let merged = parts.joined(separator: "\n")
         marked.removeAll()
-        onUse?(.plain(merged), autoPaste && !copyOnly)
+        onUse?(.plain(merged), canPaste && !copyOnly)
     }
 
     func edit(_ text: String, title: String) {
@@ -338,7 +365,7 @@ extension PanelModel {
             add(item, keepSelection: false)
             flash("已另存为新记录")
         } else {
-            onUse?(item, autoPaste)
+            onUse?(item, canPaste)
         }
     }
 

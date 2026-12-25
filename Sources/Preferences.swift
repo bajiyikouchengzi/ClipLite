@@ -6,7 +6,7 @@ struct SettingsContent: View {
     @ObservedObject var model: PanelModel
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     @State private var tab = "通用"
-    @State private var confirm = false
+    @State private var cleaning = false
     @State private var login: SMAppService.Status = .notRegistered
     @State private var updatingLogin = false
     @State private var confirmDays: Int?
@@ -31,7 +31,7 @@ struct SettingsContent: View {
                     model.recording = false
                     confirmDays = nil
                     confirmLimit = nil
-                    confirm = false
+                    cleaning = false
                 }
                 Spacer()
                 Keycap("Esc")
@@ -39,9 +39,11 @@ struct SettingsContent: View {
             .padding(.horizontal, 22)
             .frame(height: 58)
             Divider()
-            VStack(spacing: 16) {
+            VStack(spacing: tab == "通用" ? 13 : 16) {
                 switch tab {
                 case "窗口": layout
+                case "隐私" where cleaning:
+                    HistoryCleanupView(model: model) { cleaning = false }
                 case "隐私": privacy
                 case "外观": StyleSettings(model: model)
                 case "存储": storage
@@ -58,19 +60,19 @@ struct SettingsContent: View {
                     .lineLimit(1)
                 Spacer()
                 if tab == "隐私" {
-                    if confirm {
-                        Button("取消") { confirm = false }
-                        Button("确认清空（含收藏）") {
-                            model.clear()
-                            confirm = false
-                        }
-                        .foregroundStyle(.red)
-                    } else {
-                        Button("清空历史") { confirm = true }
+                    if !cleaning {
+                        Button("清理历史…") { cleaning = true }
                             .foregroundStyle(.red)
                             .disabled(model.history.entries.isEmpty)
                     }
                 } else {
+                    if tab == "通用" {
+                        Button("使用指南") {
+                            model.showSettings(false)
+                            model.welcome = true
+                        }
+                        .buttonStyle(.link)
+                    }
                     if let version {
                         Text("ClipLite  \(version)").foregroundStyle(.secondary)
                     }
@@ -85,7 +87,10 @@ struct SettingsContent: View {
             .font(.system(size: 12))
             .frame(height: 44)
         }
-        .onAppear { login = SMAppService.mainApp.status }
+        .onAppear {
+            login = SMAppService.mainApp.status
+            model.refreshAccess()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             login = SMAppService.mainApp.status
         }
@@ -94,12 +99,34 @@ struct SettingsContent: View {
     @ViewBuilder var general: some View {
         LabeledContent("全局呼出快捷键") {
             Button {
-                model.recording.toggle()
+                model.recording = !model.recording || model.recordingPlain
+                model.recordingPlain = false
             } label: {
-                Keycap(model.recording ? "按下组合键，Esc 取消" : model.shortcut.label)
+                Keycap(model.recording && !model.recordingPlain ? "按下组合键，Esc 取消" : model.shortcut.label)
             }
             Button("恢复默认") { model.setShortcut(Shortcut()) }
                 .foregroundStyle(Color.accentColor)
+        }
+        LabeledContent("全局纯文本粘贴") {
+            Button {
+                if model.recordingPlain {
+                    model.recording = false
+                } else {
+                    model.recording = true
+                    model.recordingPlain = true
+                }
+            } label: {
+                Keycap(model.recordingPlain ? "按下组合键，Esc 取消" : model.plainShortcut?.label ?? "未设置")
+            }
+            .help("录制快捷键，按下后以纯文本替换当前剪贴板并粘贴")
+            if model.plainShortcut != nil {
+                if !model.plainActive { Text("快捷键冲突").foregroundStyle(.orange) }
+                Button("停用") { model.setPlainShortcut(nil) }
+                    .foregroundStyle(Color.accentColor)
+            } else {
+                Button("启用 ⌘⇧ V") { model.setPlainShortcut(.plain) }
+                    .foregroundStyle(Color.accentColor)
+            }
         }
         Divider()
         preference(
@@ -114,17 +141,16 @@ struct SettingsContent: View {
             Button("前往系统设置允许登录项") { SMAppService.openSystemSettingsLoginItems() }
                 .foregroundStyle(Color.accentColor)
         }
-        preference("回车自动粘贴", "关闭时回车仅复制；自动粘贴需要辅助功能权限。", $model.autoPaste)
-        if model.autoPaste && !AXIsProcessTrusted() {
-            Button("打开系统设置 › 辅助功能") {
-                let link = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-                if let url = URL(string: link) { NSWorkspace.shared.open(url) }
-            }
-            .foregroundStyle(Color.accentColor)
-        }
+        let needsAccess = !model.accessibilityGranted
+        preference(
+            "回车自动粘贴",
+            needsAccess ? "自动、顺序及全局粘贴需授权，当前回车仅复制。" : "已授权辅助功能，关闭时回车仅复制。",
+            $model.autoPaste,
+            requestAccess: needsAccess
+        )
         Divider()
         preference("连续按键选择", "按住呼出组合键的修饰键，重复按主键切换，松开后使用。", $model.cycle)
-        Text("⌘K  快捷操作　　⌘E  编辑　　⌘J  多选　　⌘P  固定窗口")
+        Text("⌘K  快捷操作　　⌘J  多选　　⌘⇧J  顺序粘贴　　⌘P  固定窗口")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
     }
@@ -330,13 +356,20 @@ struct SettingsContent: View {
         return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 48 MB"
     }
 
-    func preference(_ title: String, _ detail: String, _ value: Binding<Bool>) -> some View {
+    func preference(
+        _ title: String, _ detail: String, _ value: Binding<Bool>, requestAccess: Bool = false
+    ) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer()
+            if requestAccess {
+                Button("前往授权…") { model.onRequestAccess?() }
+                    .buttonStyle(.link)
+                    .help("打开系统设置，并显示可拖动的 ClipLite 图标")
+            }
             Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
     }

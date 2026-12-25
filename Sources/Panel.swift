@@ -194,6 +194,12 @@ struct HistoryRow: View {
                 Button("识别图片文字") { model.recognize(clip) }
                 Button("加入拼图 / 取消选择") { model.mark(clip) }
             }
+            if clip.kind == .link {
+                Button("净化链接") {
+                    model.selectedID = clip.id
+                    model.run(.cleanLink)
+                }
+            }
             if clip.kind != .snippet {
                 Button("设置标签") {
                     model.selectedID = clip.id
@@ -203,6 +209,9 @@ struct HistoryRow: View {
             Button(clip.favorite ? "取消收藏" : "收藏") { model.favorite(clip) }
             Divider()
             Button("删除", role: .destructive) { model.remove(clip) }
+            if clip.kind != .snippet {
+                Button("立即删除（不可撤销）", role: .destructive) { model.remove(clip, allowUndo: false) }
+            }
         }
     }
 }
@@ -448,7 +457,9 @@ struct PanelContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let page = model.page {
+            if model.welcome {
+                WelcomeContent(model: model)
+            } else if let page = model.page {
                 ToolContent(model: model).id(page)
             } else if model.settings {
                 SettingsContent(model: model)
@@ -474,7 +485,7 @@ struct PanelContent: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                if model.style.footer || !model.notice.isEmpty {
+                if model.style.footer || !model.notice.isEmpty || model.deletion != nil || model.sequence != nil {
                     Divider()
                     footer
                 }
@@ -631,6 +642,13 @@ struct PanelContent: View {
             Divider().frame(height: 14)
             if !model.notice.isEmpty {
                 Text(model.notice).lineLimit(1).help(model.notice)
+            } else if model.deletion != nil && model.category != .snippet {
+                Text("已删除")
+                Button(model.undoKeyAvailable ? "撤销 ⌘Z" : "撤销") { model.undoDeletion() }
+                    .foregroundStyle(Color.accentColor)
+            } else if let queue = model.sequence {
+                Text("顺序粘贴  \(queue.progress)  ·  ⌃⌥ V").monospacedDigit()
+                Button("结束") { model.stopSequence() }.foregroundStyle(Color.accentColor)
             } else if !model.marked.isEmpty {
                 Button("已选 \(model.marked.count) 条 ×") { model.marked.removeAll() }
                     .foregroundStyle(Color.accentColor)
@@ -639,7 +657,7 @@ struct PanelContent: View {
                     .foregroundStyle(model.paused ? Color.orange : .secondary)
             }
             Spacer()
-            if model.notice.count < 8 {
+            if model.notice.count < 8 && model.sequence == nil {
                 Button {
                     model.showActions()
                 } label: {
@@ -648,15 +666,27 @@ struct PanelContent: View {
                         Text("操作")
                     }
                 }
-                Button {
-                    model.togglePreview()
-                } label: {
-                    HStack(spacing: 5) {
-                        Keycap(model.query.isEmpty ? "空格" : "⌥ 空格")
-                        Text(model.expanded ? "收起" : "预览")
+                if model.canStartSequence {
+                    Button {
+                        model.startSequence()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Keycap("⌘⇧ J")
+                            Text("顺序粘贴")
+                        }
+                    }
+                    .help("按选择顺序，用 ⌃⌥ V 每次粘贴一条")
+                } else if model.deletion == nil {
+                    Button {
+                        model.togglePreview()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Keycap(model.query.isEmpty ? "空格" : "⌥ 空格")
+                            Text(model.expanded ? "收起" : "预览")
+                        }
                     }
                 }
-                if model.expanded && model.autoPaste {
+                if model.expanded && model.canPaste {
                     Button {
                         model.useSelection(copyOnly: true)
                     } label: {
@@ -672,7 +702,7 @@ struct PanelContent: View {
                 } label: {
                     HStack(spacing: 5) {
                         Keycap("↩")
-                        Text(model.marked.isEmpty ? (model.autoPaste ? "粘贴" : "复制") : "合并")
+                        Text(model.marked.isEmpty ? (model.canPaste ? "粘贴" : "复制") : "合并")
                     }
                 }
                 .disabled(model.selected == nil)

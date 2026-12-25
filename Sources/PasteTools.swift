@@ -1,0 +1,213 @@
+import AppKit
+
+struct PasteSequence {
+    let ids: [UUID]
+    private(set) var index = 0
+    var current: UUID { ids[index] }
+    var progress: String { "\(index + 1)/\(ids.count)" }
+
+    init?(_ clips: [Clip]) {
+        guard clips.count >= 2, clips.allSatisfy({ $0.kind == .text || $0.kind == .link }) else {
+            return nil
+        }
+        // 只保存标识，既不复制正文，也不让已删除的内容留在队列中。
+        ids = clips.map(\.id)
+    }
+
+    mutating func moveNext() -> Bool {
+        guard index + 1 < ids.count else { return false }
+        index += 1
+        return true
+    }
+}
+
+extension PanelModel {
+    func setPlainShortcut(_ value: Shortcut?) {
+        recording = false
+        if let value, value.matches(shortcut) || value.isSystemPaste || value.matches(.next) {
+            flash("请避开呼出快捷键、⌘V 和顺序粘贴键")
+            return
+        }
+        guard registerPlain?(value) == true else {
+            flash("快捷键已被占用，请重新录制")
+            return
+        }
+        plainShortcut = value
+        plainActive = value != nil
+        if let value {
+            defaults?.set(try? JSONEncoder().encode(value), forKey: "plainShortcut")
+        } else {
+            defaults?.removeObject(forKey: "plainShortcut")
+        }
+    }
+
+    func startSequence() {
+        guard !paused else {
+            flash("请先恢复记录，再使用顺序粘贴")
+            return
+        }
+        guard accessibilityGranted else {
+            flash("请先到设置 → 通用中授权辅助功能")
+            return
+        }
+        guard let queue = PasteSequence(selectedItems), queue.ids.count == marked.count else {
+            flash("请按顺序选择至少两条文本或链接")
+            return
+        }
+        guard !shortcut.matches(.next), plainShortcut?.matches(.next) != true,
+            registerSequence?(true) == true
+        else {
+            flash("⌃⌥ V 已被占用，请检查快捷键设置")
+            return
+        }
+        sequence = queue
+        marked.removeAll()
+        onSequenceChange?()
+    }
+
+    func advanceSequence(after id: UUID) {
+        guard var queue = sequence, queue.current == id else { return }
+        guard queue.moveNext(), history.entries.contains(where: { $0.id == queue.current }) else {
+            stopSequence()
+            return
+        }
+        sequence = queue
+        onSequenceChange?()
+    }
+
+    func checkSequence() {
+        if let queue = sequence, !history.entries.contains(where: { $0.id == queue.current }) {
+            stopSequence()
+        }
+    }
+
+    func stopSequence() {
+        guard sequence != nil else { return }
+        sequence = nil
+        _ = registerSequence?(false)
+        onSequenceChange?()
+    }
+}
+
+extension AppDelegate {
+    func configurePasteTools() {
+        plainHotkey.action = { [weak self] in self?.directPaste(sequential: false) }
+        nextHotkey.action = { [weak self] in self?.directPaste(sequential: true) }
+        model.registerPlain = { [weak self] shortcut in
+            guard let self else { return false }
+            guard let shortcut else {
+                self.plainHotkey.unregister()
+                return true
+            }
+            return self.plainHotkey.register(shortcut)
+        }
+        if let shortcut = model.plainShortcut, !shortcut.matches(.next), !shortcut.matches(model.shortcut) {
+            model.plainActive = plainHotkey.register(shortcut)
+        }
+        model.registerSequence = { [weak self] enabled in
+            guard let self else { return false }
+            if enabled { return self.nextHotkey.register(.next) }
+            self.nextHotkey.unregister()
+            return true
+        }
+        model.onSequenceChange = { [weak self] in
+            guard let self else { return }
+            self.sequenceTimeout?.invalidate()
+            self.sequenceTimeout = nil
+            let button = self.status.button
+            guard let queue = self.model.sequence else {
+                button?.title = ""
+                button?.imagePosition = .imageOnly
+                button?.toolTip = "ClipLite"
+                return
+            }
+            self.panel.orderOut(nil)
+            button?.imagePosition = .imageLeading
+            button?.title = " " + queue.progress + "  ⌃⌥V"
+            button?.toolTip = "⌃⌥ V 顺序粘贴 · " + queue.progress
+            // 只在队列存续期间注册下一条快捷键，闲置三分钟自动释放。
+            self.sequenceTimeout = Timer.scheduledTimer(withTimeInterval: 180, repeats: false) {
+                [weak self] _ in self?.model.stopSequence()
+            }
+        }
+    }
+
+    @objc func cancelSequence() {
+        model.stopSequence()
+    }
+
+    func directPaste(sequential: Bool) {
+        guard !panel.isKeyWindow, !model.recording, !model.selectingApplication, !pastePending,
+            model.page != .editor, model.page != .snippet,
+            let target = NSWorkspace.shared.frontmostApplication,
+            target.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        model.refreshAccess()
+        guard model.accessibilityGranted else {
+            model.stopSequence()
+            show(settings: true)
+            model.flash("请先授权辅助功能，剪贴板未更改")
+            return
+        }
+        // 避免用户快速复制后立即粘贴，覆盖尚未被常规轮询采集的上一条内容。
+        poll()
+        let count = board.changeCount
+        let clip: Clip
+        if sequential {
+            guard let queue = model.sequence,
+                let next = model.history.entries.first(where: { $0.id == queue.current })
+            else {
+                model.stopSequence()
+                return
+            }
+            clip = next
+        } else {
+            guard model.plainActive, !model.paused, !model.excluded(target.bundleIdentifier),
+                let current = Clip.plainText(from: board),
+                !model.skipSensitive || !current.possiblySensitive
+            else {
+                NSSound.beep()
+                return
+            }
+            clip = current
+        }
+
+        // 等按键释放再核对前台进程、授权和剪贴板，避免切换窗口时误粘或跳过队列项。
+        pastePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self else { return }
+            defer { self.pastePending = false }
+            guard !self.panel.isKeyWindow, !self.model.paused,
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
+                AXIsProcessTrusted()
+            else { return }
+            self.commitPaste(clip, sequential: sequential, expectedCount: count) {
+                self.postPaste(to: target)
+            }
+        }
+    }
+
+    func commitPaste(_ clip: Clip, sequential: Bool, expectedCount: Int, send: () -> Bool) {
+        guard board.changeCount == expectedCount,
+            sequential ? model.sequence?.current == clip.id : model.plainActive,
+            clip.put(on: board)
+        else { return }
+        changeCount = board.changeCount
+        guard send() else { return }
+        if sequential { model.advanceSequence(after: clip.id) }
+    }
+
+    func postPaste(to target: NSRunningApplication) -> Bool {
+        guard !target.isTerminated, AXIsProcessTrusted(),
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
+            let source = CGEventSource(stateID: .combinedSessionState),
+            let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+            let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
+        else { return false }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.postToPid(target.processIdentifier)
+        up.postToPid(target.processIdentifier)
+        return true
+    }
+}

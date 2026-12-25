@@ -11,12 +11,17 @@ final class ClipboardPanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let model: PanelModel
     let hotkey = GlobalHotkey()
+    let plainHotkey = GlobalHotkey(id: 2, onRelease: true)
+    let nextHotkey = GlobalHotkey(id: 3, onRelease: true)
+    var sequenceTimeout: Timer?
+    var pastePending = false
     let board: NSPasteboard
     var panel: ClipboardPanel!
     var status: NSStatusItem!
     var timer: Timer?
     var monitor: Any?
     var cleanupTimer: Timer?
+    private var accessGuide: AccessibilityGuide?
     var anchor: NSPoint?
     // 只在用户请求时初始化，常驻监听不发起更新请求。
     private lazy var updates = SPUStandardUpdaterController(
@@ -40,10 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.appearance = model.theme.appearance
         configurePanel()
         configureMenu()
+        model.onRequestAccess = { [weak self] in self?.showAccessGuide() }
         model.onCheckUpdates = { [weak self] in self?.checkForUpdates() }
         hotkey.action = { [weak self] in self?.activateShortcut() }
         model.register = { [weak self] shortcut in self?.hotkey.register(shortcut) ?? false }
         model.shortcutActive = hotkey.register(model.shortcut)
+        configurePasteTools()
         model.onResize = { [weak self] in self?.resize(animated: true) }
         model.onPosition = { [weak self] in self?.anchorWindow() }
         model.onDrag = { [weak self] in self?.didDrag() }
@@ -83,9 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        accessGuide?.close()
         cleanupTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let monitor { NSEvent.removeMonitor(monitor) }
+        model.stopSequence()
         model.finish()
     }
 
@@ -128,6 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.removeAllItems()
         let label = model.shortcutActive ? "打开 ClipLite    \(model.shortcut.label)" : "打开 ClipLite"
         menu.addItem(withTitle: label, action: #selector(openPanel), keyEquivalent: "").target = self
+        if let queue = model.sequence {
+            menu.addItem(
+                withTitle: "结束顺序粘贴（⌃⌥ V · \(queue.progress)）",
+                action: #selector(cancelSequence), keyEquivalent: ""
+            ).target = self
+        }
         for minutes in [5, 30, 60] {
             let entry = menu.addItem(
                 withTitle: "暂停 \(minutes) 分钟", action: #selector(pauseFor(_:)), keyEquivalent: "")
@@ -147,6 +162,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: ""
         ).target = self
         menu.addItem(withTitle: "退出 ClipLite", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+    }
+
+    private func showAccessGuide() {
+        model.refreshAccess()
+        guard !model.accessibilityGranted else {
+            model.flash("已开启辅助功能")
+            return
+        }
+        let link = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        guard let url = URL(string: link), NSWorkspace.shared.open(url) else {
+            model.flash("请打开系统设置 → 隐私与安全性 → 辅助功能")
+            return
+        }
+        let fallback = panel.screen
+        model.recording = false
+        panel.orderOut(nil)
+        accessGuide?.close()
+        let guide = AccessibilityGuide()
+        accessGuide = guide
+        guide.onDismiss = { [weak self] in
+            self?.accessGuide = nil
+            self?.model.refreshAccess()
+        }
+
+        // 等系统设置完成切换；用户已返回 ClipLite 时不再弹出。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak guide] in
+            guard let guide, self?.accessGuide === guide else { return }
+            let frame = AccessibilityGuide.settingsFrame()
+            let screen = frame.flatMap { rect in
+                NSScreen.screens.first { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) }
+            }
+            guard let bounds = (screen ?? fallback ?? NSScreen.main)?.visibleFrame else {
+                guide.close()
+                return
+            }
+            guide.present(on: bounds, beside: frame)
+        }
     }
 
     @objc func checkForUpdates() {
@@ -211,7 +263,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func activateShortcut() {
         guard !model.selectingApplication, !model.recording else { return }
-        guard model.cycle, !model.settings || !panel.isVisible, model.page == nil else {
+        guard model.cycle, !model.welcome, !model.hasWelcomePending,
+            !model.settings || !panel.isVisible, model.page == nil
+        else {
             toggle()
             return
         }
@@ -238,6 +292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func show(settings: Bool = false) {
+        accessGuide?.close()
+        model.welcome = !settings && model.hasWelcomePending
         previousApp = NSWorkspace.shared.frontmostApplication
         anchorWindow()
         if model.page != nil { model.closeTools() }
@@ -250,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.settings = settings
         resize(animated: false)
         panel.makeKeyAndOrderFront(nil)
-        if !settings {
+        if !settings && !model.welcome {
             focus()
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .restoreSelection, object: nil)
@@ -263,6 +319,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .focusSearch, object: nil)
         }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        model.refreshAccess()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -285,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func use(_ clip: Clip, paste: Bool) {
-        guard !returningFromPaste else { return }
+        guard !returningFromPaste, !pastePending else { return }
         guard clip.put(on: board) else {
             model.flash("复制失败，请重试")
             return
@@ -299,7 +359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
-        guard AXIsProcessTrusted() else {
+        model.refreshAccess()
+        guard model.accessibilityGranted else {
             model.flash("已复制，自动粘贴需在设置中授权辅助功能")
             return
         }
@@ -311,6 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.flash("已复制，请切回目标应用按 ⌘V")
             return
         }
+        pastePending = true
         returningFromPaste = model.pinned
         let pinned = model.pinned
         panel.orderOut(nil)
@@ -320,19 +382,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self else { return }
             self.returningFromPaste = false
+            self.pastePending = false
             guard !self.panel.isKeyWindow, self.panel.isVisible == pinned,
                 self.board.changeCount == count,
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
-                let source = CGEventSource(stateID: .combinedSessionState),
-                let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
-                let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
-            else {
-                return
-            }
-            down.flags = .maskCommand
-            up.flags = .maskCommand
-            down.postToPid(target.processIdentifier)
-            up.postToPid(target.processIdentifier)
+                self.postPaste(to: target)
+            else { return }
             if pinned {
                 // 等待目标应用消费粘贴事件；期间若用户切换应用，不再抢回焦点。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -415,11 +469,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func handlePanelKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if model.welcome {
+            guard flags.isEmpty, [36, 53, 76].contains(event.keyCode) else { return false }
+            model.finishWelcome()
+            return true
+        }
         if model.recording {
             if event.keyCode == 53 {
                 model.recording = false
             } else if let shortcut = Shortcut(event: event) {
-                model.setShortcut(shortcut)
+                if model.recordingPlain {
+                    model.setPlainShortcut(shortcut)
+                } else {
+                    model.setShortcut(shortcut)
+                }
             } else {
                 model.flash("使用 ⌘、⌥ 或 ⌃ 搭配字母或数字")
             }
@@ -437,6 +500,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.showSettings(false)
             } else if !model.marked.isEmpty {
                 model.marked.removeAll()
+            } else if model.sequence != nil {
+                model.stopSequence()
+                model.flash("已结束顺序粘贴")
             } else if !model.query.isEmpty {
                 model.query = ""
             } else {
@@ -449,6 +515,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         guard !model.settings else { return false }
+        if flags == [.command, .shift], key == "j" {
+            model.startSequence()
+            return true
+        }
+        if flags == .command, key == "z", model.undoKeyAvailable, model.query.isEmpty,
+            model.category != .snippet
+        {
+            model.undoDeletion()
+            return true
+        }
         // 输入期间保留左右移动、选区与系统修饰键；⌘[ / ⌘] 可带着关键词切换。
         if flags.isEmpty && model.query.isEmpty && (event.keyCode == 123 || event.keyCode == 124) {
             model.stepCategory(event.keyCode == 123 ? -1 : 1)
@@ -511,7 +587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     model.useSelection(copyOnly: true)
                 }
             case 2: model.favorite(clip)
-            case 51: model.remove(clip)
+            case 51:
+                if !event.isARepeat { model.remove(clip) }
             default: return false
             }
             return true

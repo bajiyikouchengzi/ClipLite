@@ -17,6 +17,8 @@ enum Smoke {
 
     static func main() throws {
         _ = NSApplication.shared
+        let icon = output.appending(path: "ClipLite.app/Contents/Resources/ClipLite.icns")
+        if let image = NSImage(contentsOf: icon) { NSApp.applicationIconImage = image }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         precondition(PaperIcon.active.isTemplate && PaperIcon.paused.isTemplate)
         precondition(PaperIcon.active.size == PaperIcon.paused.size)
@@ -25,6 +27,8 @@ enum Smoke {
         guard let image = MediaTask.qrCode("ClipLite"), let png = MediaTask.encode(image) else {
             fatalError("生成测试图片失败")
         }
+        try checkAccessibilityGuide()
+        try checkWorkflows()
         try checkStability()
         try checkHistory(png)
         checkKeys()
@@ -148,6 +152,17 @@ enum Smoke {
         precondition(key(1, "s", flags: .command))
         precondition(model.results.count == 3 && model.selected?.kind == .link)
         precondition(model.results[1].text == "Swift CLI")
+        let beforeDeletion = model.selected?.id
+        precondition(key(51, "", flags: .command) && model.deletion != nil)
+        precondition(key(6, "z", flags: .command) && model.selected?.id == beforeDeletion)
+        model.registerSequence = { _ in true }
+        model.accessibilityGranted = true
+        model.mark(model.results[0])
+        model.mark(model.results[1])
+        precondition(key(38, "J", flags: [.command, .shift]) && model.sequence != nil)
+        precondition(key(53, "") && model.sequence == nil)
+        model.welcome = true
+        precondition(key(36, "") && !model.welcome)
     }
 
     static func checkHistory(_ png: Data) throws {
@@ -223,6 +238,7 @@ enum Smoke {
         let model = PanelModel(defaults: nil)
         model.theme = theme
         model.settings = settings
+        model.autoPaste = settings
         model.expanded = expanded
         model.shortcutActive = true
         let rows: [(Category, String, String, String, Int)] = [

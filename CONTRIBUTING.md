@@ -30,11 +30,13 @@ git switch -c fix/category-navigation
 
 在已登录桌面的 macOS 会话中运行 `./test.sh`。测试创建屏幕外窗口，使用独立命名剪贴板、合成图、临时存档和临时密钥，不向前台应用发送按键。请保持这些隔离措施。
 
+- [WorkflowTests.swift](Tests/WorkflowTests.swift)：撤销、清理、链接净化、粘贴队列及剪贴板变化保护。
+- [AccessibilityGuideTests.swift](Tests/AccessibilityGuideTests.swift)：模拟授权、拖放数据和定时器退出。
 - [Smoke.swift](Tests/Smoke.swift)：键盘、输入法、剪贴板往返、OCR 和界面渲染。
 - [Upgrade.swift](Tests/Upgrade.swift)：旧存档迁移、加密、片段、筛选与转换。
 - [Stability.swift](Tests/Stability.swift)：历史容量、搜索取消、连续写入和滚动交互。
 
-更新界面时可从 `build/1.0.1/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+更新界面时可从 `build/1.1.0/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
 
 ### 搜索性能
 
@@ -51,7 +53,7 @@ swiftc -O Sources/History.swift Sources/Search.swift Tests/SearchPerformance.swi
 ```sh
 ./build.sh
 ./package.sh
-(cd build/1.0.1 && shasum -a 256 -c SHA256SUMS)
+(cd build/1.1.0 && shasum -a 256 -c SHA256SUMS)
 ```
 
 本机临时签名不等于 Developer ID 签名。另见 [1.0 验收记录](RELEASE-1.0.md)。
