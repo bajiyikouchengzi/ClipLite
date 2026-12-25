@@ -16,7 +16,7 @@
 从 [GitHub Releases](https://github.com/bajiyikouchengzi/ClipLite/releases/latest) 获取 DMG 和同版本的 `SHA256SUMS`。在下载目录执行以下命令，核对所下载文件对应行的哈希值：
 
 ```sh
-shasum -a 256 ClipLite-1.0.0-universal.dmg
+shasum -a 256 ClipLite-1.0.1-universal.dmg
 cat SHA256SUMS
 ```
 
@@ -97,7 +97,7 @@ v1.0.0 正式版起，点击菜单栏图标 →「检查更新…」，或在「
 
 ## 常见问题
 
-**启动后没有看到窗口？** ClipLite 常驻菜单栏，不在 Dock 中显示。点击菜单栏的重叠方块图标，或按 ⌥ V。快捷键冲突时从菜单栏打开「设置…」重新录制。
+**启动后没有看到窗口？** ClipLite 常驻菜单栏，不在 Dock 中显示。点击菜单栏的双层折角纸张图标，或按 ⌥ V。快捷键冲突时从菜单栏打开「设置…」重新录制。
 
 **为什么没有记录刚才复制的内容？** 先检查菜单栏是否暂停、来源应用是否被忽略，再核对内容类型和大小。启动前或暂停时复制的内容不会补录。可复制一段新的普通文本排查。
 

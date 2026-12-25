@@ -620,8 +620,11 @@ struct PanelContent: View {
 
     var footer: some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.on.square")
-                .font(.system(size: 14, weight: .medium))
+            Image(nsImage: PaperIcon.active)
+                .renderingMode(.template)
+                .resizable()
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
             if model.width >= 560 || model.expanded {
                 Text("ClipLite").font(.system(size: 13, weight: .semibold))
             }

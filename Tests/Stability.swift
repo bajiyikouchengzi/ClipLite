@@ -131,7 +131,7 @@ extension Smoke {
         precondition(scroll.documentVisibleRect.minY > 0 && bar.visible)
         let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let path = URL(fileURLWithPath: "build/1.0.0/scroll.png")
+        let path = output.appending(path: "scroll.png")
         try bitmap.representation(using: .png, properties: [:])!.write(to: path)
         settle(1.1)
         precondition(!bar.visible && bar.alphaValue < 0.05)

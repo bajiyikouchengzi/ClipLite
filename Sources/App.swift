@@ -175,8 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func restartMonitoring() {
         timer?.invalidate()
         timer = nil
-        let symbol = model.paused ? "pause.circle" : "square.on.square"
-        status.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "ClipLite")
+        status.button?.image = model.paused ? PaperIcon.paused : PaperIcon.active
         guard !model.paused else { return }
         // 只记录启动或恢复后新复制的内容，跳过暂停期间的剪贴板。
         changeCount = board.changeCount

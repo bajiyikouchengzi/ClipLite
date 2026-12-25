@@ -3,8 +3,24 @@ import SwiftUI
 
 @main
 enum Smoke {
+    // 截图和示例内容跟随产品版本，不覆盖上次发布的测试记录。
+    static let version: String = {
+        guard let info = NSDictionary(contentsOfFile: "Support/Info.plist"),
+            let version = info["CFBundleShortVersionString"] as? String
+        else {
+            fatalError("读取 ClipLite 版本失败")
+        }
+        return version
+    }()
+
+    static let output = URL(fileURLWithPath: "build").appending(path: version, directoryHint: .isDirectory)
+
     static func main() throws {
         _ = NSApplication.shared
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        precondition(PaperIcon.active.isTemplate && PaperIcon.paused.isTemplate)
+        precondition(PaperIcon.active.size == PaperIcon.paused.size)
+        precondition(PaperIcon.active.tiffRepresentation != PaperIcon.paused.tiffRepresentation)
         // 使用合成图，避免测试和文档截图依赖特定版本的系统壁纸。
         guard let image = MediaTask.qrCode("ClipLite"), let png = MediaTask.encode(image) else {
             fatalError("生成测试图片失败")
@@ -241,7 +257,7 @@ enum Smoke {
         }
         if demo == "json" {
             model.add(
-                .plain(#"{"name":"ClipLite","version":"1.0.0","local":true}"#), keepSelection: false)
+                .plain(#"{"name":"ClipLite","version":"\#(version)","local":true}"#), keepSelection: false)
         }
         if demo == "snippets" {
             model.commitSnippets([
@@ -282,14 +298,14 @@ enum Smoke {
             ? "actions"
             : page == .editor ? "editor" : settings ? "settings" : empty ? "empty" : expanded ? "wide" : "compact"
         let suffix = page == .snippet ? "snippet" : demo.isEmpty ? mode : demo
-        let path = "build/1.0.0/\(theme == .light ? "light" : "dark")-\(suffix).png"
+        let filename = "\(theme == .light ? "light" : "dark")-\(suffix).png"
         // 文档截图统一使用 sRGB，不携带测试机器的显示器配置。
         guard let screenshot = bitmap.converting(to: .sRGB, renderingIntent: .default),
             let data = screenshot.representation(using: .png, properties: [:])
         else {
             fatalError("导出界面截图失败")
         }
-        try data.write(to: URL(fileURLWithPath: path))
+        try data.write(to: output.appending(path: filename))
         window.orderOut(nil)
     }
 }

@@ -32,7 +32,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 ## 下载安装
 
-**[下载 ClipLite 1.0.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.0.0/ClipLite-1.0.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.0.0) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.0.1 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.0.1/ClipLite-1.0.1-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.0.1) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -52,10 +52,10 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.0.0/ClipLite.app
+open build/1.0.1/ClipLite.app
 ```
 
-启动后，在菜单栏找到两个重叠方块的图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
+启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
 
 - **想改快捷键？** 按 **⌘ ,** 打开「通用」，点击「全局呼出快捷键」重新录制。
 - **想直接粘贴？** 开启「回车自动粘贴」，并在 macOS 中授予辅助功能权限。默认只复制，无需该权限。
