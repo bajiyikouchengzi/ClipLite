@@ -74,7 +74,7 @@ enum Insight {
     }
 
     static func detect(_ clip: Clip) -> Insight? {
-        guard clip.editable, clip.text.utf8.count <= 65536 else { return nil }
+        guard clip.editable, clip.textBytes <= 65536 else { return nil }
         let text = clip.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.first == "{" || text.first == "[" {
             // 先校验语法，再只修改空白，避免格式化时重排键或舍入长数字。

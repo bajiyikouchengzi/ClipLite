@@ -111,3 +111,88 @@ extension PanelModel {
         defaults?.removeObject(forKey: "resumeAt")
     }
 }
+
+// 列表和大图只在视图出现时解码，滚出屏幕后不在视图状态里保留原图。
+struct ClipThumbnail: View {
+    let clip: Clip
+    let pixels: Int
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            }
+        }
+        .task(id: clip.id) {
+            let item = clip
+            let size = pixels
+            let value = await Task.detached(priority: .userInitiated) {
+                item.thumbnail(pixels: size)
+            }.value
+            if !Task.isCancelled { image = value }
+        }
+        .onDisappear { image = nil }
+    }
+}
+
+// 第一段直接使用摘要。只有用户翻页才读原件，按字符边界切分，避免截断表情或组合字符。
+struct LongTextPreview: View {
+    let clip: Clip
+    @State private var original: String?
+    @State private var position: String.Index?
+    @State private var page = 1
+    @State private var loading = false
+    @State private var failed = false
+
+    var body: some View {
+        let text = original ?? clip.preview
+        let start = position ?? text.startIndex
+        let chunk = text[start...].prefix(12000)
+        VStack(spacing: 8) {
+            ScrollView {
+                Text(verbatim: String(chunk))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(size: 13))
+                    .lineSpacing(4)
+            }
+            .id(page)
+            HStack {
+                Button("上一段") {
+                    position = text.index(start, offsetBy: -12000)
+                    page -= 1
+                }
+                .disabled(page == 1)
+                Spacer()
+                Text(failed ? "原件读取失败" : "第 \(page) 段")
+                Spacer()
+                Button(loading ? "读取中…" : "下一段") {
+                    if original == nil {
+                        loading = true
+                    } else {
+                        position = chunk.endIndex
+                        page += 1
+                    }
+                }
+                .disabled(loading || chunk.endIndex == text.endIndex)
+            }
+            .font(.caption)
+        }
+        .padding(12)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .task(id: loading) {
+            guard loading else { return }
+            let item = clip
+            let value = await Task.detached(priority: .userInitiated) { item.text }.value
+            guard !Task.isCancelled else { return }
+            loading = false
+            failed = value.isEmpty
+            guard !failed else { return }
+            original = value
+            position = value.prefix(12000).endIndex
+            page = 2
+        }
+    }
+}

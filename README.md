@@ -30,20 +30,28 @@
 
 ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
 
+## 1.4.0 · 大容量历史
+
+- 默认仅内存，2,000 条或 96 MiB。单条纯文本支持 50 MiB，长文本按段预览。历史条数最高可选 100 万条，容量最高 8 GiB，先达到的限制生效。
+- 开启「退出后保留历史」后，原图与超过 64 KiB 的文本独立存入 SQLite，列表每次加载 256 条。明文库使用 FTS5 辅助部分字面查询；加密库不建明文索引。
+- 构建 18 实测：新进程从已有明文库恢复 100 万条短文本并生成首批结果约 0.94 秒，不含应用启动或旧库迁移。
+- [1.4.0 压测结果](docs/performance-1.4.0.md) · [升级说明](docs/guide.md#安装与升级)。需要保留历史时，请先在旧版开启「退出后保留历史」，再退出并备份历史目录。
+
 ## 轻量常驻，快速搜索
 
-通用版 DMG **4.52 MB**。把一行表格拆成 100 个字段并创建粘贴队列，中位耗时 **0.38 ms**。搜索已识别的截图文字时，输入拼音首字母就能找回原图。
+空历史后台内存中位数 **27.3 MiB**，平均 CPU **0.043%**。混合组包含 10 万条短文本、1 条 50 MiB 文本、1,000 张 1080p 图片和 1,000 条文件引用。
 
-| 搜索耗时（中位数） | 500 条 | 2,000 条 |
+| 明文持久化测试 | 100 万条短文本 | 混合组 |
 | --- | ---: | ---: |
-| 中文「窗口」 | **14.6 ms** | 24.4 ms |
-| 拼音 `jiantie`（已有索引） | **17.0 ms** | 26.5 ms |
+| 新进程读库到首批结果 | 940.79 ms | 110.55 ms |
+| 新进程恢复后内存 | 195.2 MiB | 72.9 MiB |
+| 八位数字单命中搜索 P95（五轮范围） | 15.20–18.57 ms | 13.54–15.52 ms |
 
-> ClipLite 1.3.0 · Apple M4 · 32 GB · macOS 27.2。隔离测试中，空历史后台平均 CPU 占用约 **0.03%**，500 条短文本搜索后隐藏面板，内存足迹约 **40 MiB**。搜索包含输入等待，不含绘制；拆分不含向其他应用粘贴的时间。[完整测试报告](docs/performance-1.3.0.md)
+> ClipLite 1.4.0 · Apple M4 · 32 GB · macOS 27.2。隔离测试，不含应用启动、首次迁移或最终绘制。拼音、短词与加密历史的检索耗时可能更高。[完整测试报告](docs/performance-1.4.0.md)
 
 ## 下载安装
 
-**[下载 ClipLite 1.3.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.3.0/ClipLite-1.3.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.3.0) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.4.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.0/ClipLite-1.4.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.0) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -89,7 +97,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.3.0/ClipLite.app
+open build/1.4.0/ClipLite.app
 ```
 
 启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
@@ -133,7 +141,7 @@ open build/1.3.0/ClipLite.app
 
 | 内容 | 默认行为 | 可选设置 |
 | --- | --- | --- |
-| 剪贴板历史 | 仅内存，默认 500 条，原始数据合计默认上限 48 MiB | 「隐私」中开启退出后保留，使用本地 SQLite；「存储」中可另开 AES-GCM 加密 |
+| 剪贴板历史 | 仅内存，默认 2,000 条，原始数据合计默认上限 96 MiB | 「隐私」中开启退出后保留，使用本地 SQLite；「存储」中可另开 AES-GCM 加密 |
 | 手动保存的片段 | 本地明文 JSON，退出后保留 | 独立导入、导出和删除，不随历史清理或加密 |
 | 复制的文件 | 只保存文件引用 | 原文件移走后，引用可能失效 |
 

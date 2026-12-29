@@ -176,7 +176,7 @@ extension PanelModel {
             if clip.editable && clip.kind != .snippet { items.append(.saveSnippet) }
             if clip.kind != .snippet { items.append(.tags) }
             items += [.favorite, .preview]
-            if clip.editable && clip.text.utf8.count <= 2000 { items.append(.media(.qr)) }
+            if clip.editable && clip.textBytes <= 2000 { items.append(.media(.qr)) }
         }
         items += [.pin, .settings, .resetSize, .newSnippet]
         if category == .snippet { items += [.importSnippets, .exportSnippets] }

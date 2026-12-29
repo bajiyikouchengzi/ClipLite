@@ -37,17 +37,22 @@ git switch -c fix/category-navigation
 - [Upgrade.swift](Tests/Upgrade.swift)：旧存档迁移、加密、片段、筛选与转换。
 - [Stability.swift](Tests/Stability.swift)：历史容量、搜索取消、连续写入和滚动交互。
 
-更新界面时可从 `build/1.3.0/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+更新界面时可从 `build/1.4.0/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+
+### 大容量回归
+
+- [StorageTests.swift](Tests/StorageTests.swift) 随 `./test.sh` 运行，验证内联记录迁移、原件按需读取、索引更新、加密切换和分页。
+- 在已登录的桌面运行 `./stress.sh`，或指定若干场景，例如 `./stress.sh BOSS_100K BURST_50MS`。默认不包含 24 小时测试。用 `CLIPLITE_STRESS_ROUNDS=5 ./stress.sh MILLION EXTREME_LIMIT` 测 5 轮不同编号查询，每轮 20 次。两组还会启动第二个进程重开临时库，单独统计从读取到生成首屏的耗时与内存。压测会生成大量合成数据，建议至少预留 3 GiB 临时磁盘空间。[场景与口径](docs/performance-1.4.0.md)
 
 ### 长时间稳定性测试
 
-在已登录桌面的 Mac 上运行 `./soak.sh 180`（秒数可改为 86400 或 259200 进行 24 / 72 小时测试）。使用独立命名剪贴板、模拟文本和图片、屏幕外面板，循环执行搜索、切换、淘汰和缓存回收。每 30 秒输出运行秒数、轮数、条数、原始内容字节和进程内存足迹字节。测试检查计数与容量，在超过 62 秒时校验敏感记录实际定时过期。长测观察稳定阶段的趋势，不要将持续施压时的资源占用当作空闲数据。
+在已登录桌面的 Mac 上运行 `./soak.sh 180`（秒数可改为 86400 或 259200 进行 24 / 72 小时测试）。使用独立命名剪贴板、模拟文本和图片、屏幕外面板，循环执行搜索、切换、淘汰和缓存回收。每 30 秒输出运行秒数、轮数、条数、原始内容字节、进程内存足迹字节和线程数。测试检查计数与容量，在超过 62 秒时校验敏感记录实际定时过期。长测观察稳定阶段的趋势，不要将持续施压时的资源占用当作空闲数据。
 
 ### 搜索性能
 
 ```sh
 mkdir -p build
-swiftc -O Sources/History.swift Sources/Search.swift Tests/SearchPerformance.swift -o build/Bench
+swiftc -O Sources/{History,Payload,Archive,Search}.swift Tests/SearchPerformance.swift -o build/Bench
 ./build/Bench
 ```
 

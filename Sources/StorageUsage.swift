@@ -81,7 +81,7 @@ struct StorageUsage: View {
                 }
             }
             .font(.caption)
-            Text("单图上限 \(history.imageLimit / 1048576) MiB。超容量先淘汰旧的非收藏图片。上限不预分配，图片越多，内存占用越高。")
+            Text("单图上限 \(history.imageLimit / 1048576) MiB。超容量先淘汰旧的非收藏图片。持久化后大文本与原图按需读取，仅内存模式请谨慎扩容。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LabeledContent("本地数据库", value: disk.map { size($0.database) } ?? "…")

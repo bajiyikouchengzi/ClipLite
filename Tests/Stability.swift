@@ -211,7 +211,7 @@ extension Smoke {
         let baseline = app.timer
         app.updatePolling(now: 11, copied: true)
         let burst = app.timer
-        precondition(baseline?.isValid == false && burst?.timeInterval == 0.1)
+        precondition(baseline?.isValid == false && burst?.timeInterval == 0.025)
         app.updatePolling(now: 13, copied: true)
         app.updatePolling(now: 15)
         precondition(app.timer === burst)

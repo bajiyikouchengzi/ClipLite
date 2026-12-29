@@ -382,7 +382,7 @@ struct SettingsContent: View {
                         }
                     )
                 ) {
-                    ForEach([100, 500, 1000, 2000], id: \.self) { value in
+                    ForEach(History.limits, id: \.self) { value in
                         Text("\(value) 条").tag(value)
                     }
                 }.labelsHidden().frame(width: 130)

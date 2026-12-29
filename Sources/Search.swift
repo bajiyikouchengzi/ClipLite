@@ -9,7 +9,7 @@ final class ClipSearch {
         let revision: UUID?
 
         static func input(_ clip: Clip) -> String {
-            let content = clip.kind == .file ? clip.title : clip.text
+            let content = clip.kind == .file ? clip.title : clip.preview
             var input = "\(clip.source) \(clip.snippetTitle ?? "") \(content.prefix(1024))"
             // 仅在需要拼音匹配时转写，限制长截图识别结果与标签的额外开销。
             if let recognized = clip.recognized { input += " " + recognized.prefix(512) }
@@ -94,6 +94,15 @@ final class ClipSearch {
         current?.cancel()
     }
 
+    func discard(_ ids: [UUID]) {
+        queue.addOperation { [weak self] in
+            guard let self else { return }
+            for id in ids {
+                if let old = self.cache.removeValue(forKey: id) { self.cacheCost -= old.cost }
+            }
+        }
+    }
+
     func prune(_ ids: Set<UUID>) {
         queue.addOperation { [weak self] in
             guard let self else { return }
@@ -102,15 +111,25 @@ final class ClipSearch {
         }
     }
 
-    func find(
-        _ clips: [Clip],
+    func find<C: Collection>(
+        _ clips: C,
         query: String,
+        archive: Archive? = nil,
         completion: @escaping ([Clip]) -> Void
-    ) {
+    ) where C.Element == Clip {
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak self, weak operation] in
             guard let self, let operation else { return }
-            let matches = self.rank(clips, query: query) { operation.isCancelled }
+            let filter = SearchFilter(query)
+            // 纯英文可能是拼音或容错词，不能以 FTS 字面命中作为必要条件。
+            let candidates = filter.literal.flatMap { archive?.candidates($0) }
+            let matches: [Clip]
+            if let candidates, let rows = clips as? HistoryRows, candidates.ids.count < rows.count / 8 {
+                let selected = rows.candidates(candidates) { operation.isCancelled }
+                matches = self.rank(selected, filter: filter, candidates: nil) { operation.isCancelled }
+            } else {
+                matches = self.rank(clips, filter: filter, candidates: candidates) { operation.isCancelled }
+            }
             let indexed = !self.cache.isEmpty
             DispatchQueue.main.async {
                 guard !operation.isCancelled else { return }
@@ -162,16 +181,21 @@ final class ClipSearch {
         return Index(input: input, latin: latin, revision: clip.revision)
     }
 
-    private func rank(_ clips: [Clip], query: String, cancelled: () -> Bool) -> [Clip] {
-        let filter = SearchFilter(query)
+    private func rank<C: Collection>(
+        _ clips: C, filter: SearchFilter, candidates: ArchiveMatches?, cancelled: () -> Bool
+    ) -> [Clip] where C.Element == Clip {
         let terms = filter.words.map { word in
             (word, word.utf8.count <= 128 && word.allSatisfy { $0.isASCII && $0.isLetter })
         }
         var phrases: [String: String] = [:]
         var ranked: [(Clip, Int)] = []
+        var offset = 0
         nextClip: for clip in clips {
-            if cancelled() { return [] }
-            guard filter.accepts(clip) else { continue }
+            // 过滤索引候选时逐条访问 Operation 的锁会成为主要开销。
+            if offset.isMultiple(of: 128) && cancelled() { return [] }
+            offset += 1
+            guard candidates?.includes(clip) != false else { continue }
+            guard !cancelled(), filter.accepts(clip) else { continue }
             // 临时记录可按类型和来源筛选，不以正文匹配或构建拼音索引。
             if clip.isTemporary {
                 let matches = terms.allSatisfy { word, _ in
@@ -185,7 +209,7 @@ final class ClipSearch {
             var index: Index?
             for (word, fuzzy) in terms {
                 if clip.source.localizedCaseInsensitiveContains(word)
-                    || clip.text.localizedCaseInsensitiveContains(word)
+                    || clip.containsText(word)
                     || clip.snippetTitle?.localizedCaseInsensitiveContains(word) == true
                     || clip.recognized?.localizedCaseInsensitiveContains(word) == true
                     || clip.tags?.contains(where: { $0.localizedCaseInsensitiveContains(word) }) == true
@@ -217,7 +241,8 @@ final class ClipSearch {
             }
             ranked.append((clip, total))
         }
-        return ranked.sorted { $0.1 < $1.1 }.map(\.0)
+        if ranked.contains(where: { $0.1 > 0 }) { ranked.sort { $0.1 < $1.1 } }
+        return ranked.map(\.0)
     }
 }
 
@@ -262,6 +287,13 @@ struct SearchFilter {
             } else {
                 words.append(String(part))
             }
+        }
+    }
+
+    var literal: String? {
+        words.first { word in
+            word.utf8.count <= 128 && word.unicodeScalars.count >= 3
+                && word.unicodeScalars.allSatisfy { $0.properties.isIdeographic || (48...57).contains($0.value) }
         }
     }
 

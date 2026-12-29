@@ -21,7 +21,14 @@ enum Soak {
         precondition(history.entries.count <= history.limit && history.byteCount <= history.byteLimit)
         precondition(history.byteCount == history.entries.reduce(0) { $0 + $1.size })
         precondition(history.searchBytes == history.entries.reduce(0) { $0 + $1.searchBytes })
-        print(Int(now - start), round, history.entries.count, history.byteCount, usage.ri_phys_footprint)
+        // 同时观测线程数，避免隐藏窗口的动画任务在线程池中持续堆积。
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.stride)
+        precondition(proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &info, size) == size)
+        print(
+            Int(now - start), round, history.entries.count, history.byteCount,
+            usage.ri_phys_footprint, info.pti_threadnum
+        )
         fflush(stdout)
     }
 
@@ -32,7 +39,11 @@ enum Soak {
         NSApp.setActivationPolicy(.prohibited)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let model = PanelModel(defaults: nil)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let archive = Archive(folder: folder)
+        let model = PanelModel(defaults: nil, archive: archive)
+        model.persistent = true
         let app = AppDelegate(model: model, board: board)
         app.configurePanel()
         let panel = app.panel!
@@ -51,7 +62,7 @@ enum Soak {
         let start = now
         var round = 0
         var nextSample = start + 30
-        print("秒 轮数 条数 原始字节 进程内存足迹字节")
+        print("秒 轮数 条数 原始字节 进程内存足迹字节 线程数")
         sample(start, round: round, model: model)
         repeat {
             autoreleasepool {
@@ -73,11 +84,19 @@ enum Soak {
                 panel.orderFrontRegardless()
                 model.query = "过期请求"
                 model.query = imageRound ? "img:" : (round.isMultiple(of: 2) ? "jtb" : "剪贴板")
-                let timeout = now + 10
-                while model.searching && now < timeout {
+                let startSearch = now
+                var longestTick = 0.0
+                while model.searching && now - startSearch < 10 {
+                    let tick = now
                     wait(0.005)
+                    longestTick = max(longestTick, now - tick)
                 }
-                precondition(!model.searching && model.results.first?.id == model.history.entries.first?.id)
+                let valid = !model.searching && model.results.first?.id == model.history.entries.first?.id
+                if !valid || now - startSearch > 1 {
+                    print("检索诊断", round, model.query, now - startSearch, longestTick, model.searching, valid)
+                    sample(start, round: round, model: model)
+                }
+                precondition(valid, "搜索超时或最新记录不匹配")
                 wait(0.03)
                 panel.orderOut(nil)
                 model.resetBrowser()
@@ -90,6 +109,11 @@ enum Soak {
             }
         } while now - start < duration
         wait(2)
+        archive.finish()
         sample(start, round: round, model: model)
+        let restored = try! Archive(folder: folder).load()
+        let saved = model.history.entries.filter { !$0.isTemporary }
+        precondition(model.archiveWarning.isEmpty && restored.entries.map(\.id) == saved.map(\.id))
+        print("PASS 持久化恢复一致", saved.count)
     }
 }

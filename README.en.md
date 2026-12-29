@@ -24,18 +24,23 @@ ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline
 
 ## Small footprint, fast search
 
-The universal DMG is **4.52 MB**. Splitting a spreadsheet row into 100 tab-separated fields and building a paste queue took a median of **0.38 ms**. After running OCR on a screenshot, you can find it again using Pinyin initials.
+With an empty history, ClipLite used **27.3 MiB** of memory (median) and **0.043% CPU** on average. The mixed test included 100,000 short texts, one 50 MiB text, 1,000 1080p PNGs and 1,000 file references.
 
-| Median search time | 500 entries | 2,000 entries |
+| Unencrypted local history | 1 million short texts | Mixed workload |
 | --- | ---: | ---: |
-| Chinese text: 窗口 | **14.6 ms** | 24.4 ms |
-| Pinyin: `jiantie` (already indexed) | **17.0 ms** | 26.5 ms |
+| Fresh process: database read to first results | 940.79 ms | 110.55 ms |
+| Memory after reload | 195.2 MiB | 72.9 MiB |
+| Single-hit eight-digit search P95 (five runs) | 15.20–18.57 ms | 13.54–15.52 ms |
 
-> ClipLite 1.3.0 · Apple M4 · 32 GB · macOS 27.2. In isolated tests, the app averaged **0.03% CPU** at idle with an empty history. Memory footprint was about **40 MiB** after searching 500 short entries and hiding the panel. Search includes input delay but not rendering. Queue timing excludes pasting into other apps. [Full benchmark report (中文)](docs/performance-1.3.0.md)
+> ClipLite 1.4.0 · Apple M4 · 32 GB · macOS 27.2. Excludes process launch, first migration and screen rendering. Pinyin, short queries and encrypted history may be slower. [Full benchmark report (中文)](docs/performance-1.4.0.md)
+
+## 1.4.0 · Large histories
+
+Text capture supports up to 50 MiB per entry with paged previews. The list loads 256 entries at a time. With persistence enabled, full images and text over 64 KiB are stored separately in SQLite and loaded on demand. Plaintext archives store ordinary short text in compact rows and use FTS5 for eligible queries. Encrypted archives keep no plaintext search index. Quit the old version and back up the history directory before upgrading. Do not open the new archive with an older version. [Stress results (中文)](docs/performance-1.4.0.md)
 
 ## Download and update
 
-[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.3.0/ClipLite-1.3.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.3.0) · macOS 14+, Apple Silicon and Intel.
+[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.0/ClipLite-1.4.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.0) · macOS 14+, Apple Silicon and Intel.
 
 Drag ClipLite into Applications, eject the disk image and open the installed app. This release is ad hoc signed, **not Developer ID signed or notarized**. For an unidentified-developer alert, first verify the source and checksum. If you trust the file, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **Privacy & Security → Open Anyway**. Managed Macs may restrict this. Do not proceed if the checksum differs or macOS reports damage or malware.
 
@@ -68,7 +73,7 @@ Use macOS 14 or later with Xcode or its Command Line Tools (`xcode-select --inst
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.3.0/ClipLite.app
+open build/1.4.0/ClipLite.app
 ```
 
 Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional and requires macOS Accessibility permission.
@@ -84,7 +89,7 @@ Copy two different pieces of text a second apart. Press **⌥ V**, select the ol
 
 ## Privacy
 
-History stays in memory by default (500 entries, up to 48 MiB of payload). Quitting clears it. Optional local SQLite storage and per-entry AES-GCM encryption are separate settings. The key is stored in the Mac’s Keychain. **Snippets and exports are plaintext**, even with history encryption enabled. Pause capture from the menu bar before copying secrets.
+History stays in memory by default (2,000 entries, up to 96 MiB of payload). Quitting clears it. Optional local SQLite storage and per-entry AES-GCM encryption are separate settings. The key is stored in the Mac’s Keychain. **Snippets and exports are plaintext**, even with history encryption enabled. Pause capture from the menu bar before copying secrets.
 
 ## Development
 

@@ -30,6 +30,8 @@ enum Smoke {
         try checkAccessibilityGuide()
         try checkWorkflows()
         try checkEfficiency(png)
+        try checkStorage(png)
+        try checkCompactHistory()
         try checkWindowSize()
         try checkStability()
         try checkHistory(png)
@@ -230,7 +232,7 @@ enum Smoke {
         archive.sync([]) { fatalError("清理失败") }
         archive.finish()
         precondition(!FileManager.default.fileExists(atPath: scratch.path))
-        var history = History()
+        var history = History(limit: 500)
         for number in 1...510 {
             history.add(Clip(kind: .text, text: String(number)))
         }

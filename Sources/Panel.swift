@@ -112,10 +112,8 @@ struct HistoryRow: View {
         HStack(spacing: 10) {
             if model.style.icons {
                 Group {
-                    if let image = clip.thumbnail(pixels: 100) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
+                    if clip.kind == .image {
+                        ClipThumbnail(clip: clip, pixels: 100)
                             .frame(width: 36, height: 26)
                             .clipShape(RoundedRectangle(cornerRadius: 5))
                     } else {
@@ -313,6 +311,9 @@ struct HistoryList: View {
                                 HistoryRow(model: model, clip: clip, index: index)
                             }
                             .id(clip.id)
+                            .onAppear {
+                                if index == model.results.count - 1 { model.loadNextPage() }
+                            }
                         }
                     }
                     .padding(.horizontal, 10)
@@ -393,12 +394,13 @@ struct Preview: View {
                 .help("切换收藏  ⌘D")
             }
             Group {
-                if let image = clip.thumbnail(pixels: 720) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
+                if clip.kind == .image {
+                    ClipThumbnail(clip: clip, pixels: 720)
+                        .id(clip.id)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if clip.payload != nil {
+                    LongTextPreview(clip: clip).id(clip.id)
                 } else {
                     ScrollView(showsIndicators: false) {
                         let content = previewText
@@ -459,6 +461,10 @@ struct Preview: View {
                             fromByteCount: Int64(clip.size),
                             countStyle: .file
                         ))
+                } else if clip.textBytes > Clip.inlineLimit {
+                    LabeledContent("原文大小", value: ByteCountFormatter.string(
+                        fromByteCount: Int64(clip.textBytes), countStyle: .file
+                    ))
                 } else {
                     LabeledContent("字符数", value: "\(clip.text.count)")
                 }
@@ -481,7 +487,7 @@ struct Preview: View {
 extension Preview {
     var previewText: String {
         if clip.kind == .file { return clip.files.map(\.path).joined(separator: "\n\n") }
-        guard let info = model.insight else { return clip.text }
+        guard let info = model.insight else { return clip.preview }
         switch info {
         case .json, .link: return info.value
         case .timestamp, .color: return clip.text + "\n\n" + info.value
@@ -523,7 +529,7 @@ struct PanelContent: View {
                                     Text("敏感内容").font(.headline)
                                     if model.revealedID == clip.id && deadline > Date() {
                                         ScrollView {
-                                            Text(String(clip.text.prefix(4096))).privacySensitive()
+                                            Text(String(clip.preview.prefix(4096))).privacySensitive()
                                         }
                                     } else {
                                         Text("按住 ⌥ 临时查看，松开隐藏")
@@ -736,7 +742,7 @@ struct PanelContent: View {
                 Button("已选 \(model.marked.count) 条 ×") { model.marked.removeAll() }
                     .foregroundStyle(Color.accentColor)
             } else {
-                Text(model.paused ? "已暂停" : "\(model.results.count) 条" + (model.category == .snippet ? "片段" : "记录"))
+                Text(model.paused ? "已暂停" : "\(model.resultCount) 条" + (model.category == .snippet ? "片段" : "记录"))
                     .foregroundStyle(model.paused ? Color.orange : .secondary)
             }
             Spacer()

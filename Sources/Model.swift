@@ -17,7 +17,8 @@ enum Theme: String, CaseIterable {
 }
 
 final class PanelModel: ObservableObject {
-    @Published var history = History()
+    // 每次模型变更由 refresh 发布列表，避免 @Published 在每次插入时复制整份历史。
+    var history = History(limit: 2000, capacityMiB: 96)
     @Published private(set) var deletion: RecentDeletion?
     private var undoTimeout: DispatchWorkItem?
     private(set) var undoKeyAvailable = false
@@ -69,7 +70,7 @@ final class PanelModel: ObservableObject {
         refresh(keepingSelection: true)
     }
 
-    @Published var historyLimit = 500 {
+    @Published var historyLimit = 2000 {
         didSet {
             defaults?.set(historyLimit, forKey: "historyLimit")
             discardUndo()
@@ -176,6 +177,20 @@ final class PanelModel: ObservableObject {
         }
     }
     @Published var results: [Clip] = []
+    private static let pageSize = 256
+    private var filteredRows: [Clip]?
+    private(set) var resultCount = 0
+
+    func loadNextPage() {
+        guard !searching, results.count < resultCount else { return }
+        let range = results.count..<min(results.count + Self.pageSize, resultCount)
+        if let filteredRows {
+            results.append(contentsOf: filteredRows[range])
+        } else {
+            results.append(contentsOf: history.entries[range])
+        }
+    }
+
     @Published var selectedID: UUID? {
         didSet {
             if selectedID != oldValue && revealedID != nil { revealedID = nil }
@@ -219,6 +234,16 @@ final class PanelModel: ObservableObject {
     @Published var persistent = false {
         didSet {
             discardUndo()
+            if !persistent && oldValue && !storageBlocked {
+                archive.finish()
+                do {
+                    for clip in history.entries { try clip.payload?.retainInMemory() }
+                } catch {
+                    persistent = true
+                    archiveWarning = "读取原件失败，已保留本地历史"
+                    return
+                }
+            }
             defaults?.set(persistent, forKey: "persistent")
             save()
         }
@@ -227,7 +252,8 @@ final class PanelModel: ObservableObject {
         didSet { defaults?.set(autoPaste, forKey: "autoPaste") }
     }
     let defaults: UserDefaults?
-    private let archive = Archive()
+    private let archive: Archive
+    private let canPersist: Bool
     private var noticeTask: DispatchWorkItem?
     var onRequestAccess: (() -> Void)?
     var onCheckUpdates: (() -> Void)?
@@ -237,8 +263,10 @@ final class PanelModel: ObservableObject {
     var onUse: ((Clip, Bool) -> Void)?
     var register: ((Shortcut) -> Bool)?
 
-    init(defaults: UserDefaults? = .standard) {
+    init(defaults: UserDefaults? = .standard, archive: Archive? = nil) {
         self.defaults = defaults
+        self.archive = archive ?? Archive()
+        canPersist = defaults != nil || archive != nil
         guard let defaults else { return }
         // 旧版已经有使用偏好的用户不强制重看欢迎页。
         if defaults.object(forKey: "welcomeSeen") == nil,
@@ -268,8 +296,8 @@ final class PanelModel: ObservableObject {
         ignorePasswordManagers = defaults.object(forKey: "ignorePasswordManagers") as? Bool ?? true
         encryptHistory = defaults.bool(forKey: "encryptHistory")
         let limit = defaults.integer(forKey: "historyLimit")
-        historyLimit = [100, 500, 1000, 2000].contains(limit) ? limit : 500
-        let capacity = defaults.integer(forKey: "historyCapacityMiB")
+        historyLimit = History.limits.contains(limit) ? limit : 2000
+        let capacity = defaults.object(forKey: "historyCapacityMiB") as? Int ?? 96
         history = History(limit: historyLimit, capacityMiB: capacity)
         position = Position(rawValue: defaults.string(forKey: "position") ?? "") ?? .center
         windowSize = Self.savedWindowSize(from: defaults)
@@ -299,9 +327,9 @@ final class PanelModel: ObservableObject {
         }
         if persistent {
             do {
-                history = try archive.load(limit: historyLimit, capacityMiB: history.capacityMiB)
-                if archive.encrypted { encryptHistory = true }
-                if archive.needsMigration || (encryptHistory && !archive.encrypted) {
+                history = try self.archive.load(limit: historyLimit, capacityMiB: history.capacityMiB)
+                if self.archive.encrypted { encryptHistory = true }
+                if self.archive.needsMigration || (encryptHistory && !self.archive.encrypted) {
                     save()
                 }
             } catch {
@@ -343,18 +371,27 @@ final class PanelModel: ObservableObject {
         pendingSearch = nil
         search.cancel()
         if !keepingSelection && !marked.isEmpty { marked.removeAll() }
-        let items = category == .snippet ? snippets.map(\.clip) : filters.apply(history.filtered(category))
+        let unfiltered = category == .all && filters == QuickFilters()
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items: HistoryRows
+        if unfiltered {
+            items = history.entries
+        } else if category == .snippet {
+            items = HistoryRows(snippets.map(\.clip))
+        } else {
+            items = HistoryRows(filters.apply(history.filtered(category)))
+        }
         if term.isEmpty {
             highlightWords = []
             if searching { searching = false }
-            apply(items, keep: keepingSelection)
+            apply(unfiltered ? nil : Array(items), keep: keepingSelection)
             return
         }
         // 延迟启动检索；过期回调不得覆盖较新的输入或删除操作。
         if !searching { searching = true }
         let filter = SearchFilter(term)
-        let delay = search.delay(
+        let canIndex = persistent && !encryptHistory && category != .snippet && filter.literal != nil
+        let delay = canIndex ? 0.008 : search.delay(
             for: filter,
             count: items.count,
             bytes: category == .snippet ? 0 : history.searchBytes
@@ -370,7 +407,8 @@ final class PanelModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.revision == token else { return }
             self.pendingSearch = nil
-            self.search.find(items, query: term) { [weak self] matches in
+            let archive = canIndex ? self.archive : nil
+            self.search.find(items, query: term, archive: archive) { [weak self] matches in
                 guard let self, self.revision == token else { return }
                 self.highlightWords = Array(filter.words.prefix(8))
                 self.searching = false
@@ -381,13 +419,22 @@ final class PanelModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func apply(_ items: [Clip], keep: Bool) {
-        results = items
-        if (!keep || selected == nil) && selectedID != items.first?.id {
-            selectedID = items.first?.id
+    private func apply(_ items: [Clip]?, keep: Bool) {
+        filteredRows = items
+        resultCount = items?.count ?? history.entries.count
+        let keepTail = results.last?.id == selectedID || results.last.map { marked.contains($0.id) } == true
+        let retained = results.count + (keepTail ? 1 : 0)
+        let count = min(resultCount, keep ? max(retained, Self.pageSize) : Self.pageSize)
+        if let items {
+            results = Array(items.prefix(count))
+        } else {
+            results = Array(history.entries.prefix(count))
+        }
+        if (!keep || selected == nil) && selectedID != results.first?.id {
+            selectedID = results.first?.id
         }
         if !marked.isEmpty {
-            let ids = Set(items.map(\.id))
+            let ids = Set(results.map(\.id))
             marked.removeAll { !ids.contains($0) }
         }
     }
@@ -461,11 +508,13 @@ final class PanelModel: ObservableObject {
     }
 
     func save() {
-        guard defaults != nil, !storageBlocked else { return }
-        archive.sync(persistent ? history.entries : [], encrypt: encryptHistory) { [weak self] in
-            self?.archiveWarning = "历史保存失败，请检查钥匙串或目录权限"
-            self?.flash("历史保存失败，请检查钥匙串或目录权限")
-        }
+        guard canPersist, !storageBlocked else { return }
+        archive.sync(persistent ? history.entries : HistoryRows(), encrypt: encryptHistory, failure: saveFailed)
+    }
+
+    private func saveFailed() {
+        archiveWarning = "历史保存失败，请检查钥匙串或目录权限"
+        flash(archiveWarning)
     }
 
     func finish() {
@@ -481,14 +530,19 @@ final class PanelModel: ObservableObject {
             guard !skipSensitive else { return }
             captured.sensitiveUntil = Date().addingTimeInterval(Double(sensitiveMinutes * 60))
         }
-        history.add(captured)
+        guard captured.size <= history.byteLimit else {
+            flash("内容超出历史容量，请在存储设置中扩容")
+            return
+        }
+        let removed = history.add(captured)
         if captured.isTemporary || (expiryTimer != nil && history.entries.count <= previousCount) {
             scheduleExpiry()
         }
-        if history.entries.count <= previousCount {
-            search.prune(Set(history.entries.map(\.id)))
+        if !removed.isEmpty { search.discard(removed) }
+        if persistent && canPersist && !storageBlocked {
+            let incoming = history.entries.first.map { $0.id == captured.id ? [$0] : [] } ?? []
+            archive.append(incoming, removing: removed, encrypt: encryptHistory, failure: saveFailed)
         }
-        if persistent { save() }
         // 新的复制内容不会改变片段，避免打断片段的搜索或编辑。
         if category != .snippet {
             refresh(keepingSelection: keepSelection)
@@ -521,6 +575,16 @@ final class PanelModel: ObservableObject {
         guard let position = history.entries.firstIndex(where: { $0.id == clip.id }) else { return }
         discardUndo()
         let original = history.entries[position]
+        if persistent && allowUndo && original.payload != nil {
+            // 删除事务提交后仍需支持五秒撤销。
+            archive.finish()
+            do {
+                try original.payload?.retainInMemory()
+            } catch {
+                flash("原件读取失败，未删除记录")
+                return
+            }
+        }
         let nextID = history.entries.indices.contains(position + 1) ? history.entries[position + 1].id : nil
         let replacingSelection = selectedID == clip.id
         let index = results.firstIndex { $0.id == clip.id } ?? 0
@@ -579,6 +643,7 @@ final class PanelModel: ObservableObject {
     func move(_ delta: Int) {
         guard !searching, !results.isEmpty else { return }
         let index = results.firstIndex { $0.id == selectedID } ?? 0
+        if index + delta >= results.count { loadNextPage() }
         let next = results[min(max(index + delta, 0), results.count - 1)].id
         if selectedID != next { selectedID = next }
     }

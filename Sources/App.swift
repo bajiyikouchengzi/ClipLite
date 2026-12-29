@@ -127,6 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defer: false
         )
         panel.title = "ClipLite"
+        // 快捷面板反复显示和隐藏时避免系统窗口动画占用后台工作线程。
+        panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -269,13 +271,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !model.paused else { return }
         if copied { burstUntil = now + 3 }
         let fast = now < burstUntil
-        let interval = fast ? 0.1 : 0.5
+        let interval = fast ? 0.025 : 0.5
         guard timer?.timeInterval != interval else { return }
         timer?.invalidate()
         let ticker = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        ticker.tolerance = fast ? 0.01 : 0.08
+        ticker.tolerance = fast ? 0.003 : 0.08
         RunLoop.main.add(ticker, forMode: .common)
         timer = ticker
     }
@@ -293,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !model.paused else { return }
         let count = board.changeCount
         guard changeCount != count else {
-            if timer?.timeInterval == 0.1 { updatePolling() }
+            if timer?.timeInterval == 0.025 { updatePolling() }
             return
         }
         changeCount = count
@@ -318,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !panel.isVisible {
             show()
         } else if !model.results.isEmpty {
-            if model.selectedID == model.results.last?.id {
+            if model.selectedID == model.results.last?.id && model.results.count == model.resultCount {
                 model.selectedID = model.results.first?.id
             } else {
                 model.move(1)

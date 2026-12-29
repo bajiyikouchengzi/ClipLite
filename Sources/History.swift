@@ -26,8 +26,70 @@ enum Category: String, Codable, CaseIterable {
 struct Clip: Identifiable, Codable {
     let id: UUID
     let kind: Category
-    let text: String
-    let data: Data?
+    static let textLimit = 50 * 1024 * 1024
+    static let inlineLimit = 64 * 1024
+    private var inlineText: String
+    private var inlineData: Data?
+    private(set) var payload: ClipPayload?
+
+    // 保持 1.3 的字段名；旧记录没有独立负载，仍可完整解码。
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, inlineText = "text", inlineData = "data", payload
+        case format, source, bundle, date, favorite, revision, tags, recognized
+        case snippetTitle, shortcutSlot, rtf, sensitiveUntil, imageDimensions
+    }
+
+    var text: String {
+        guard kind != .image, let payload else { return inlineText }
+        guard let bytes = try? payload.read() else { return "" }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    var data: Data? {
+        guard kind == .image, let payload else { return inlineData }
+        return try? payload.read()
+    }
+
+    var preview: String { inlineText }
+
+    var isSimpleText: Bool {
+        kind == .text && payload == nil && inlineData == nil && format == nil && !favorite
+            && revision == nil && tags == nil && recognized == nil && snippetTitle == nil
+            && shortcutSlot == nil && rtf == nil && !isTemporary && imageDimensions == nil
+            && !inlineText.isEmpty && inlineText.utf8.count <= Self.inlineLimit
+    }
+
+    func containsText(_ word: String) -> Bool {
+        guard kind != .image, let payload else { return inlineText.localizedCaseInsensitiveContains(word) }
+        if inlineText.localizedCaseInsensitiveContains(word) { return true }
+        // 位图只排除不可能命中的字面词，命中仍需核实原文；不能影响英文大小写与拼音。
+        if word.unicodeScalars.allSatisfy({ $0.properties.isIdeographic || (48...57).contains($0.value) }) {
+            let needle = Data(word.utf8)
+            guard payload.mayContain(needle), let bytes = try? payload.read() else { return false }
+            // 老库没有位图，利用本次已取出的字节补建，不在启动时读取全部大原件。
+            payload.prepareSearch(from: bytes)
+            return bytes.range(of: needle) != nil
+        }
+        guard let bytes = try? payload.read() else { return false }
+        return String(decoding: bytes, as: UTF8.self).localizedCaseInsensitiveContains(word)
+    }
+
+    var textBytes: Int { kind == .image ? inlineText.utf8.count : payload?.count ?? inlineText.utf8.count }
+
+    var fingerprint: Int {
+        var hash = Hasher()
+        hash.combine(kind)
+        hash.combine(inlineText)
+        hash.combine(payload?.digest)
+        hash.combine(inlineData)
+        return hash.finalize()
+    }
+
+    func sameContent(as other: Clip) -> Bool {
+        kind == other.kind && inlineText == other.inlineText && inlineData == other.inlineData
+            && payload?.digest == other.payload?.digest
+    }
+
     let format: String?
     let source: String
     let bundle: String?
@@ -55,13 +117,38 @@ struct Clip: Identifiable, Codable {
     ) {
         self.id = id
         self.kind = kind
-        self.text = text
-        self.data = data
+        if kind == .image, let data {
+            inlineText = text
+            inlineData = nil
+            payload = ClipPayload(data)
+        } else if (kind == .text || kind == .link) && text.utf8.count > Self.inlineLimit {
+            inlineText = String(text.prefix(12001))
+            inlineData = data
+            payload = ClipPayload(Data(text.utf8))
+        } else {
+            inlineText = text
+            inlineData = data
+            payload = nil
+        }
         self.format = format
         self.source = source
         self.bundle = bundle
         self.date = date
         self.favorite = false
+    }
+
+    mutating func splitLegacyPayload() -> Bool {
+        guard payload == nil else { return false }
+        if kind == .image, let bytes = inlineData {
+            payload = ClipPayload(bytes)
+            inlineData = nil
+        } else if (kind == .text || kind == .link) && inlineText.utf8.count > Self.inlineLimit {
+            payload = ClipPayload(Data(inlineText.utf8))
+            inlineText = String(inlineText.prefix(12001))
+        } else {
+            return false
+        }
+        return true
     }
 
     var title: String {
@@ -71,7 +158,7 @@ struct Clip: Identifiable, Codable {
             let names = files.map(\.lastPathComponent)
             return names.joined(separator: "、")
         }
-        return text.prefix(160).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return preview.prefix(160).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     // 正则只编译一次，限制扫描范围，避免在主线程全文匹配大段代码。
@@ -81,7 +168,7 @@ struct Clip: Identifiable, Codable {
 
     var possiblySensitive: Bool {
         guard kind == .text || kind == .link else { return false }
-        let sample = String(text.unicodeScalars.prefix(2048))
+        let sample = String(preview.unicodeScalars.prefix(2048))
         let range = NSRange(sample.startIndex..., in: sample)
         return Self.sensitivePattern.firstMatch(in: sample, range: range) != nil
     }
@@ -90,14 +177,18 @@ struct Clip: Identifiable, Codable {
         text.split(separator: "\n").compactMap { URL(string: String($0)) }.filter(\.isFileURL)
     }
 
-    var searchBytes: Int { text.utf8.count + (recognized?.utf8.count ?? 0) }
+    var searchBytes: Int { textBytes + (recognized?.utf8.count ?? 0) }
 
     var size: Int {
-        (data?.count ?? 0) + (rtf?.count ?? 0) + searchBytes
+        (kind == .image ? payload?.count ?? inlineData?.count ?? 0 : inlineData?.count ?? 0)
+            + (rtf?.count ?? 0) + searchBytes
     }
 
+    private var imageDimensions: String?
+
     var dimensions: String? {
-        guard let data,
+        if let imageDimensions { return imageDimensions }
+        guard kind == .image, let data,
             let image = CGImageSourceCreateWithData(data as CFData, nil),
             let props = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
             let width = props[kCGImagePropertyPixelWidth] as? Int,
@@ -138,7 +229,7 @@ struct Clip: Identifiable, Codable {
     }
 
     func thumbnail(pixels: Int) -> NSImage? {
-        guard let data else { return nil }
+        guard kind == .image else { return nil }
         let key = "\(id)-\(pixels)" as NSString
         let cache = pixels > 100 ? Self.previews : Self.thumbnails
         if let cached = cache.object(forKey: key) {
@@ -150,7 +241,7 @@ struct Clip: Identifiable, Codable {
             kCGImageSourceThumbnailMaxPixelSize: pixels,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
             let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else {
             return nil
@@ -176,7 +267,7 @@ struct Clip: Identifiable, Codable {
         let items = board.pasteboardItems ?? []
         guard items.count == 1, !shouldIgnore(items), !items[0].types.contains(.fileURL),
             let text = board.string(forType: .string) ?? board.string(forType: .URL),
-            !text.isEmpty, text.utf8.count <= 1024 * 1024
+            !text.isEmpty, text.utf8.count <= textLimit
         else { return nil }
         return Clip(kind: .text, text: text)
     }
@@ -196,7 +287,7 @@ struct Clip: Identifiable, Codable {
             let data = board.data(forType: type)
         {
             guard data.count <= imageLimit else { return nil }
-            let clip = Clip(
+            var clip = Clip(
                 kind: .image,
                 text: type == .png ? "剪贴板图片.png" : "剪贴板图片.tiff",
                 data: data,
@@ -204,15 +295,22 @@ struct Clip: Identifiable, Codable {
                 source: name,
                 bundle: bundle
             )
-            return clip.dimensions == nil ? nil : clip
+            guard let dimensions = clip.dimensions else { return nil }
+            clip.imageDimensions = dimensions
+            return clip
         }
-        guard let string = board.string(forType: .string) ?? board.string(forType: .URL),
-            string.utf8.count <= 1024 * 1024,
-            !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // public.utf8-plain-text 已是 UTF-8，避免长文本经由 NSString 往返转换。
+        let bytes = board.data(forType: .string)
+        if let bytes, bytes.count > textLimit { return nil }
+        guard let string = bytes.flatMap({ String(data: $0, encoding: .utf8) })
+            ?? board.string(forType: .string) ?? board.string(forType: .URL),
+            string.utf8.count <= textLimit,
+            string.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
         else {
             return nil
         }
-        let isLink = string.range(of: #"^https?://\S+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let isLink = string.prefix(8).lowercased().hasPrefix("http")
+            && string.range(of: #"^https?://\S+$"#, options: [.regularExpression, .caseInsensitive]) != nil
         var clip = Clip(kind: isLink ? .link : .text, text: string, source: name, bundle: bundle)
         if let rich = board.data(forType: .rtf), rich.count <= 1024 * 1024 { clip.rtf = rich }
         return clip
@@ -230,8 +328,14 @@ struct Clip: Identifiable, Codable {
             board.clearContents()
             return board.setData(data, forType: .init(format))
         default:
-            board.clearContents()
-            guard board.setString(text, forType: .string) else { return false }
+            if let payload {
+                guard let bytes = try? payload.read() else { return false }
+                board.clearContents()
+                guard board.setData(bytes, forType: .string) else { return false }
+            } else {
+                board.clearContents()
+                guard board.setString(text, forType: .string) else { return false }
+            }
             if let rtf { board.setData(rtf, forType: .rtf) }
             return true
         }
@@ -245,11 +349,15 @@ struct RecentDeletion {
 }
 
 struct History {
-    static let capacities = [48, 96, 192, 384]
+    static let limits = [100, 500, 1000, 2000, 10000, 100000, 1000000]
+    static let capacities = [48, 96, 192, 384, 1024, 4096, 8192]
     var capacityMiB: Int
     var byteLimit: Int { capacityMiB * 1024 * 1024 }
     var imageLimit: Int { min(64, capacityMiB / 3) * 1024 * 1024 }
-    private(set) var entries: [Clip] = []
+    private(set) var entries = HistoryRows()
+    private var fingerprints = Set<Int>()
+    // 仅哈希碰撞需要附加计数，普通条目只保存一次指纹。
+    private var collisions: [Int: Int] = [:]
     var limit: Int
     private(set) var byteCount = 0
     // 图片和富文本原件不参与检索，不能让一张大截图拖慢所有中文短查询。
@@ -257,26 +365,67 @@ struct History {
 
     private mutating func account(_ item: Clip, adding: Bool) {
         let sign = adding ? 1 : -1
+        let fingerprint = item.fingerprint
+        if adding {
+            if !fingerprints.insert(fingerprint).inserted {
+                collisions[fingerprint, default: 0] += 1
+            }
+        } else if let extra = collisions[fingerprint] {
+            if extra == 1 {
+                collisions.removeValue(forKey: fingerprint)
+            } else {
+                collisions[fingerprint] = extra - 1
+            }
+        } else {
+            fingerprints.remove(fingerprint)
+        }
         byteCount += sign * item.size
         searchBytes += sign * item.searchBytes
     }
 
     private mutating func recount() {
-        byteCount = entries.reduce(0) { $0 + $1.size }
-        searchBytes = entries.reduce(0) { $0 + $1.searchBytes }
+        fingerprints.removeAll(keepingCapacity: true)
+        collisions.removeAll()
+        byteCount = 0
+        searchBytes = 0
+        for clip in entries { account(clip, adding: true) }
     }
 
-    init(limit: Int = 500, capacityMiB: Int = 48) {
+    init(limit: Int = 2000, capacityMiB: Int = 96) {
         self.limit = limit
-        self.capacityMiB = Self.capacities.contains(capacityMiB) ? capacityMiB : 48
+        self.capacityMiB = Self.capacities.contains(capacityMiB) ? capacityMiB : 96
     }
 
-    mutating func add(_ item: Clip) {
+    // 正常归档已经去重，复用排序后的缓冲区，避免百万条恢复时再复制整张列表。
+    init(restoring clips: [HistorySlot], limit: Int, capacityMiB: Int, snapshotID: UUID?) {
+        self.init(limit: limit, capacityMiB: capacityMiB)
+        fingerprints.reserveCapacity(max(0, min(limit, clips.count)))
+        if clips.count <= limit {
+            for slot in clips {
+                account(slot.clip, adding: true)
+                if !collisions.isEmpty { break }
+            }
+            if fingerprints.count == clips.count && byteCount <= byteLimit {
+                entries = HistoryRows(chronological: clips, snapshotID: snapshotID)
+                return
+            }
+            recount()
+        }
+        // 旧版重复项、容量收缩仍按原来逐条恢复的淘汰规则处理。
+        for slot in clips { add(slot.clip) }
+    }
+
+    @discardableResult
+    mutating func add(_ item: Clip) -> [UUID] {
+        guard item.size <= byteLimit else { return [] }
+        var removed: [UUID] = []
         var newest = item
-        if let i = entries.firstIndex(where: {
-            $0.kind == item.kind && $0.text == item.text && $0.data == item.data
-        }) {
+        // 常规插入只查询哈希表，命中后再比对内容，避免哈希碰撞误删。
+        if fingerprints.contains(item.fingerprint),
+            let i = entries.firstIndex(where: { $0.sameContent(as: item) })
+        {
             let previous = entries.remove(at: i)
+            removed.append(previous.id)
             previous.discardImages()
             account(previous, adding: false)
             newest.favorite = !newest.isTemporary && (previous.favorite || newest.favorite)
@@ -285,10 +434,13 @@ struct History {
         }
         entries.insert(newest, at: 0)
         account(newest, adding: true)
-        trim(keepingNewest: newest.size <= byteLimit)
+        removed += trim(keepingNewest: true)
+        return removed
     }
 
-    mutating func trim(keepingNewest: Bool = false) {
+    @discardableResult
+    mutating func trim(keepingNewest: Bool = false) -> [UUID] {
+        var removed: [UUID] = []
         // 同时限制条数和原始数据量，避免连续复制截图导致内存无限增长。
         // 维护增量计数，避免每次复制都重新遍历全部历史。
         while entries.count > max(0, limit) || byteCount > byteLimit {
@@ -297,8 +449,10 @@ struct History {
                 ? entries.dropFirst(keepingNewest ? 1 : 0).lastIndex(where: { $0.kind == .image && !$0.favorite })
                 : nil
             let index = oldImage ?? entries.lastIndex(where: { !$0.favorite }) ?? (entries.count - 1)
+            removed.append(entries[index].id)
             discard(at: index)
         }
+        return removed
     }
 
     mutating func remove(_ id: UUID) {
@@ -324,7 +478,7 @@ struct History {
         // 不挤掉删除后新复制的内容，也不覆盖重新复制的同一条记录。
         guard entries.count < limit, byteCount + clip.size <= byteLimit,
             !entries.contains(where: {
-                $0.id == clip.id || ($0.kind == clip.kind && $0.text == clip.text && $0.data == clip.data)
+                $0.id == clip.id || $0.sameContent(as: clip)
             })
         else { return false }
         let index = entries.firstIndex { $0.id == deletion.nextID } ?? entries.endIndex
@@ -358,7 +512,7 @@ struct History {
     }
 
     func filtered(_ category: Category) -> [Clip] {
-        if category == .all { return entries }
+        if category == .all { return Array(entries) }
         return entries.filter { category == .favorite ? $0.favorite : $0.kind == category }
     }
 }

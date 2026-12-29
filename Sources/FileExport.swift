@@ -20,7 +20,13 @@ struct ClipFile {
         else { return nil }
         name = stem + "." + ext
         switch clip.kind {
-        case .text, .link: bytes = Data(clip.text.utf8)
+        case .text, .link:
+            if let payload = clip.payload {
+                guard let raw = try? payload.read() else { return nil }
+                bytes = raw
+            } else {
+                bytes = Data(clip.text.utf8)
+            }
         case .image:
             guard let data = clip.data else { return nil }
             bytes = data
