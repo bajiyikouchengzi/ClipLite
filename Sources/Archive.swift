@@ -182,10 +182,12 @@ final class Archive {
     }
 
     func sync(_ entries: [Clip], encrypt: Bool = false, failure: @escaping () -> Void) {
+        // 在排队前排除临时记录，避免排队写盘时延长敏感内容的生命周期。
+        let persistable = entries.contains(where: \.isTemporary) ? entries.filter { !$0.isTemporary } : entries
         queue.async {
             do {
                 guard !self.blocked else { throw StoreError.database }
-                try self.store(entries, encrypt: encrypt)
+                try self.store(persistable, encrypt: encrypt)
             } catch {
                 DispatchQueue.main.async { failure() }
             }
@@ -239,6 +241,19 @@ final class Archive {
         legacy.removeAll()
         if entries.isEmpty, (try? manager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
             try manager.removeItem(at: folder)
+        }
+    }
+
+    // 在归档队列尾部读元数据，避免界面等待 SQLite 写入或为统计读取文件内容。
+    func diskUsage(snippets: URL?) async -> (database: Int, snippets: Int) {
+        await withCheckedContinuation { continuation in
+            queue.async { [database] in
+                func size(_ url: URL?) -> Int {
+                    guard let url else { return 0 }
+                    return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                }
+                continuation.resume(returning: (size(database), size(snippets)))
+            }
         }
     }
 

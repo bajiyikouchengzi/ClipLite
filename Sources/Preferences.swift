@@ -254,7 +254,28 @@ struct SettingsContent: View {
 
     @ViewBuilder var privacy: some View {
         preference("暂停记录", "不记录暂停期间复制的内容。", $model.paused)
-        preference("过滤敏感文本", "跳过带常见验证码、口令或令牌标记的新内容。", $model.skipSensitive)
+        preference(
+            "忽略常用密码管理器", "按来源跳过密码、钥匙串访问、1Password、Bitwarden、KeePassXC。",
+            $model.ignorePasswordManagers
+        )
+        preference(
+            "跳过敏感文本", "识别验证码和带标记的凭据。关闭时仅临时保留，默认遮罩、不写入存档。",
+            $model.skipSensitive
+        )
+        if !model.skipSensitive {
+            LabeledContent("敏感文本自动清除") {
+                Picker("", selection: $model.sensitiveMinutes) {
+                    ForEach([1, 5, 15, 30], id: \.self) { minutes in
+                        Text("\(minutes) 分钟后").tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 132)
+            }
+        }
+        Text("仅影响新记录，识别可能有遗漏。清除记录不会修改系统剪贴板。")
+            .foregroundStyle(.secondary)
+            .font(.caption)
         preference("退出后保留历史", "关闭后清除磁盘历史。可在「存储」中设置加密。", $model.persistent)
             .disabled(model.storageBlocked)
         HStack {
@@ -337,6 +358,8 @@ struct SettingsContent: View {
     }
 
     @ViewBuilder var storage: some View {
+        StorageUsage(model: model)
+        Divider()
         LabeledContent("历史记录上限") {
             if let limit = confirmLimit {
                 Text("将移除超出部分，含收藏").foregroundStyle(.secondary)
@@ -383,7 +406,7 @@ struct SettingsContent: View {
     var status: String {
         if !model.archiveWarning.isEmpty { return model.archiveWarning }
         if !model.shortcutActive { return "快捷键不可用，请点击快捷键重新录制" }
-        return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 48 MB"
+        return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 48 MiB"
     }
 
     func preference(

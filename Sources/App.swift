@@ -19,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var panel: ClipboardPanel!
     var status: NSStatusItem!
     var timer: Timer?
+    private var burstUntil: TimeInterval = 0
+    private var previewRelease: DispatchWorkItem?
+    private var pressure: DispatchSourceMemoryPressure?
     var monitor: Any?
     var cleanupTimer: Timer?
     private var accessGuide: AccessibilityGuide?
@@ -63,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let front = NSWorkspace.shared.frontmostApplication
             guard !self.model.excluded(front?.bundleIdentifier),
                 let clip = Clip.read(from: self.board, app: front), clip.editable,
-                !self.model.skipSensitive || !clip.possiblySensitive
+                !clip.possiblySensitive
             else { return nil }
             return clip.text
         }
@@ -72,6 +75,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.handle(event) == true ? nil : event
         }
         restartMonitoring()
+        let events = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        events.setEventHandler { [weak self] in self?.model.releaseCaches() }
+        events.activate()
+        pressure = events
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(wokeFromSleep),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(sourceChanged(_:)),
@@ -91,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        pressure?.cancel()
+        previewRelease?.cancel()
         accessGuide?.close()
         cleanupTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -225,7 +240,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func openSettings() { show(settings: true) }
     @objc func togglePause() { model.paused.toggle() }
 
+    @objc private func wokeFromSleep() {
+        model.expireSensitive()
+        updatePolling()
+    }
+
     private func restartMonitoring() {
+        burstUntil = 0
         timer?.invalidate()
         timer = nil
         status.button?.image = model.paused ? PaperIcon.paused : PaperIcon.active
@@ -233,10 +254,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // 只记录启动或恢复后新复制的内容，跳过暂停期间的剪贴板。
         changeCount = board.changeCount
         lastSource = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let ticker = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        updatePolling()
+    }
+
+    // 检测到复制后短暂提高采样率；只在切换档位时更换定时器，不重置 changeCount。
+    func updatePolling(now: TimeInterval = ProcessInfo.processInfo.systemUptime, copied: Bool = false) {
+        guard !model.paused else { return }
+        if copied { burstUntil = now + 3 }
+        let fast = now < burstUntil
+        let interval = fast ? 0.1 : 0.5
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        let ticker = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        ticker.tolerance = 0.08
+        ticker.tolerance = fast ? 0.01 : 0.08
         RunLoop.main.add(ticker, forMode: .common)
         timer = ticker
     }
@@ -251,13 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func poll() {
-        guard !model.paused, changeCount != board.changeCount else { return }
-        changeCount = board.changeCount
+        guard !model.paused else { return }
+        let count = board.changeCount
+        guard changeCount != count else {
+            if timer?.timeInterval == 0.1 { updatePolling() }
+            return
+        }
+        changeCount = count
         let app = NSWorkspace.shared.frontmostApplication
         guard !model.excluded(app?.bundleIdentifier) else { return }
-        if let item = Clip.read(from: board, app: app), changeCount == board.changeCount,
-            !model.skipSensitive || !item.possiblySensitive
-        {
+        if let item = Clip.read(from: board, app: app), changeCount == board.changeCount {
+            if timer != nil { updatePolling(copied: true) }
             model.add(item, keepSelection: panel.isVisible && !model.results.isEmpty)
         }
     }
@@ -293,6 +329,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func show(settings: Bool = false) {
+        previewRelease?.cancel()
+        previewRelease = nil
         accessGuide?.close()
         model.welcome = !settings && model.hasWelcomePending
         previousApp = NSWorkspace.shared.frontmostApplication
@@ -327,6 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        model.revealedID = nil
         cycling = false
         guard !model.selectingApplication, !returningFromPaste else { return }
         // 切换应用查资料时保留编辑草稿，避免失焦即丢失未保存的输入。
@@ -339,6 +378,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
+        if !panel.isVisible {
+            model.revealedID = nil
+            previewRelease?.cancel()
+            let task = DispatchWorkItem { [weak self] in
+                guard self?.panel.isVisible == false else { return }
+                Clip.clearPreviews()
+            }
+            previewRelease = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: task)
+        }
         // 隐藏时不为上一次查询继续构建索引。
         if !panel.isVisible && !returningFromPaste && (!model.query.isEmpty || model.category != .all) {
             model.resetBrowser()
@@ -406,6 +455,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func handle(_ event: NSEvent) -> Bool {
         guard panel.isKeyWindow, !model.selectingApplication else { return false }
         if event.type == .flagsChanged {
+            // 仅在预览已经打开后新按下 Option 时显示，避免呼出快捷键顺带揭示正文。
+            if !event.modifierFlags.contains(.option) {
+                if model.revealedID != nil { model.revealedID = nil }
+            } else if [58, 61].contains(event.keyCode), model.expanded, !model.searching,
+                model.page == nil, !model.settings, model.selected?.isTemporary == true
+            {
+                model.revealedID = model.selectedID
+            }
             if cycling && event.modifierFlags.intersection(model.shortcut.flags).isEmpty {
                 cycling = false
                 if let selected = model.selected { model.use(selected) }
@@ -520,6 +577,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         guard !model.settings else { return false }
+        // 沿用上一帧列表时，仍允许继续输入、编辑搜索词和切换分类，禁止误用旧行。
+        if model.searching {
+            if flags.isEmpty && [36, 76, 125, 126].contains(event.keyCode) { return true }
+            if flags == .command {
+                if key == "c" {
+                    if let editor = panel.firstResponder as? NSTextView, editor.selectedRange().length > 0 {
+                        editor.copy(nil)
+                    }
+                    return true
+                }
+                if [36, 51, 76].contains(event.keyCode) || ["k", "e", "j", "d"].contains(key) || Int(key) != nil {
+                    return true
+                }
+            }
+            if flags == [.command, .shift] && key == "j" { return true }
+        }
         if flags == [.command, .shift], key == "j" {
             model.startSequence()
             return true

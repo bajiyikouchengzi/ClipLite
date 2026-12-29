@@ -41,6 +41,14 @@ final class PanelModel: ObservableObject {
     }
 
     @Published var archiveWarning = ""
+    @Published var sensitiveMinutes = 5 {
+        didSet { defaults?.set(sensitiveMinutes, forKey: "sensitiveMinutes") }
+    }
+    @Published var ignorePasswordManagers = true {
+        didSet { defaults?.set(ignorePasswordManagers, forKey: "ignorePasswordManagers") }
+    }
+    @Published var revealedID: UUID?
+    private var expiryTimer: Timer?
     @Published var skipSensitive = false {
         didSet { defaults?.set(skipSensitive, forKey: "skipSensitive") }
     }
@@ -114,7 +122,7 @@ final class PanelModel: ObservableObject {
     private var insightRevision: Date?
     private var cachedInsight: Insight?
     var insight: Insight? {
-        guard let clip = selected else { return nil }
+        guard let clip = selected, !clip.isTemporary else { return nil }
         if insightID != clip.id || clip.kind == .snippet && insightRevision != clip.date {
             insightRevision = clip.date
             insightID = clip.id
@@ -133,7 +141,7 @@ final class PanelModel: ObservableObject {
             guard query != oldValue else { return }
             undoKeyAvailable = false
             guard !resetting else { return }
-            refresh()
+            refresh(typing: true)
         }
     }
     @Published var category = Category.all {
@@ -144,7 +152,11 @@ final class PanelModel: ObservableObject {
         }
     }
     @Published var results: [Clip] = []
-    @Published var selectedID: UUID?
+    @Published var selectedID: UUID? {
+        didSet {
+            if selectedID != oldValue && revealedID != nil { revealedID = nil }
+        }
+    }
     @Published var expanded = false
     @Published var settings = false
     @Published var recording = false {
@@ -227,6 +239,9 @@ final class PanelModel: ObservableObject {
             style = options
         }
         skipSensitive = defaults.bool(forKey: "skipSensitive")
+        let minutes = defaults.integer(forKey: "sensitiveMinutes")
+        sensitiveMinutes = [1, 5, 15, 30].contains(minutes) ? minutes : 5
+        ignorePasswordManagers = defaults.object(forKey: "ignorePasswordManagers") as? Bool ?? true
         encryptHistory = defaults.bool(forKey: "encryptHistory")
         let limit = defaults.integer(forKey: "historyLimit")
         historyLimit = [100, 500, 1000, 2000].contains(limit) ? limit : 500
@@ -292,7 +307,8 @@ final class PanelModel: ObservableObject {
         category = categories[(index + offset + categories.count) % categories.count]
     }
 
-    func refresh(keepingSelection: Bool = false) {
+    func refresh(keepingSelection: Bool = false, typing: Bool = false) {
+        if revealedID != nil { revealedID = nil }
         checkSequence()
         revision += 1
         let token = revision
@@ -302,18 +318,25 @@ final class PanelModel: ObservableObject {
         if !keepingSelection && !marked.isEmpty { marked.removeAll() }
         let items = category == .snippet ? snippets.map(\.clip) : history.filtered(category)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        highlightWords = term.isEmpty ? [] : Array(SearchFilter(term).words.prefix(8))
         if term.isEmpty {
+            highlightWords = []
             if searching { searching = false }
             apply(items, keep: keepingSelection)
             return
         }
         // 延迟启动检索；过期回调不得覆盖较新的输入或删除操作。
         if !searching { searching = true }
-        if !keepingSelection {
+        let filter = SearchFilter(term)
+        let delay = search.delay(
+            for: filter,
+            count: items.count,
+            bytes: category == .snippet ? 0 : history.searchBytes
+        )
+        // 输入时保留上次列表和高亮；分类切换、删除等不能继续展示已无效的行。
+        if !typing && !keepingSelection {
             if !results.isEmpty { results = [] }
             if selectedID != nil { selectedID = nil }
-        } else {
+        } else if !typing {
             let ids = Set(items.map(\.id))
             results.removeAll { !ids.contains($0.id) }
         }
@@ -322,12 +345,13 @@ final class PanelModel: ObservableObject {
             self.pendingSearch = nil
             self.search.find(items, query: term) { [weak self] matches in
                 guard let self, self.revision == token else { return }
+                self.highlightWords = Array(filter.words.prefix(8))
                 self.searching = false
                 self.apply(matches, keep: keepingSelection)
             }
         }
         pendingSearch = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func apply(_ items: [Clip], keep: Bool) {
@@ -343,10 +367,42 @@ final class PanelModel: ObservableObject {
 
     func excluded(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
-        return ignored[bundleID] != nil
+        return ignored[bundleID] != nil || (ignorePasswordManagers && Self.passwordManagers.contains(bundleID))
+    }
+
+    private static let passwordManagers: Set<String> = [
+        "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password",
+        "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
+    ]
+
+    // 仅在存在临时记录时启动一个单次定时器；休眠后按绝对时间重新校验。
+    private func scheduleExpiry() {
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        guard let deadline = history.entries.compactMap(\.sensitiveUntil).min() else { return }
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            self?.expireSensitive()
+        }
+        expiryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func expireSensitive(now: Date = Date()) {
+        guard expiryTimer != nil else { return }
+        let expired = Set(history.entries.compactMap { clip -> UUID? in
+            guard let deadline = clip.sensitiveUntil, deadline <= now else { return nil }
+            return clip.id
+        })
+        if !expired.isEmpty {
+            _ = history.remove(ids: expired, includeFavorites: true)
+            if selectedID.map(expired.contains) == true && page == .actions { closeTools() }
+            refresh(keepingSelection: true)
+        }
+        scheduleExpiry()
     }
 
     func cleanup(now: Date = Date()) {
+        if let expiryTimer, expiryTimer.fireDate <= now { expireSensitive(now: now) }
         guard retention > 0,
             let cutoff = Calendar.current.date(byAdding: .day, value: -retention, to: now),
             history.expire(before: cutoff)
@@ -357,11 +413,24 @@ final class PanelModel: ObservableObject {
         refresh(keepingSelection: true)
     }
 
-    private func purgeCaches() {
+    private func purgeCaches(clearImages: Bool = true) {
+        if expiryTimer != nil { scheduleExpiry() }
         search.prune(Set(history.entries.map(\.id)))
-        Clip.clearThumbnails()
+        if clearImages { Clip.clearThumbnails() }
         insightID = nil
         cachedInsight = nil
+    }
+
+    func diskUsage() async -> (database: Int, snippets: Int) {
+        guard defaults != nil else { return (0, 0) }
+        return await archive.diskUsage(snippets: snippetFile)
+    }
+
+    func releaseCaches() {
+        Clip.clearThumbnails()
+        search.releaseIndexes()
+        cachedInsight = nil
+        insightID = nil
     }
 
     func save() {
@@ -373,12 +442,21 @@ final class PanelModel: ObservableObject {
     }
 
     func finish() {
+        expiryTimer?.invalidate()
         archive.finish()
     }
 
     func add(_ item: Clip, keepSelection: Bool) {
         let previousCount = history.entries.count
-        history.add(item)
+        var captured = item
+        if item.possiblySensitive {
+            guard !skipSensitive else { return }
+            captured.sensitiveUntil = Date().addingTimeInterval(Double(sensitiveMinutes * 60))
+        }
+        history.add(captured)
+        if captured.isTemporary || (expiryTimer != nil && history.entries.count <= previousCount) {
+            scheduleExpiry()
+        }
         if history.entries.count <= previousCount {
             search.prune(Set(history.entries.map(\.id)))
         }
@@ -392,6 +470,7 @@ final class PanelModel: ObservableObject {
     }
 
     func favorite(_ clip: Clip) {
+        guard !clip.isTemporary, !searching else { return }
         if clip.kind == .snippet {
             var list = snippets
             if let i = list.firstIndex(where: { $0.id == clip.id }) {
@@ -423,9 +502,9 @@ final class PanelModel: ObservableObject {
         if replacingSelection {
             selectedID = results.indices.contains(index) ? results[index].id : results.last?.id
         }
-        purgeCaches()
+        purgeCaches(clearImages: false)
         // 仅短暂保留最近一次删除；显式永久删除和识别为敏感的文本不留撤销副本。
-        guard allowUndo, !original.possiblySensitive else {
+        guard allowUndo, !original.isTemporary, !original.possiblySensitive else {
             flash("已永久删除")
             return
         }
@@ -470,13 +549,20 @@ final class PanelModel: ObservableObject {
     }
 
     func move(_ delta: Int) {
-        guard !results.isEmpty else { return }
+        guard !searching, !results.isEmpty else { return }
         let index = results.firstIndex { $0.id == selectedID } ?? 0
         let next = results[min(max(index + delta, 0), results.count - 1)].id
         if selectedID != next { selectedID = next }
     }
 
     func use(_ clip: Clip, copyOnly: Bool = false) {
+        guard !searching else { return }
+        if let deadline = clip.sensitiveUntil {
+            guard deadline > Date(), history.entries.contains(where: { $0.id == clip.id }) else {
+                expireSensitive()
+                return
+            }
+        }
         if results.contains(where: { $0.id == clip.id }) { selectedID = clip.id }
         marked.removeAll()
         guard let output = resolve(clip) else { return }
@@ -504,6 +590,7 @@ final class PanelModel: ObservableObject {
     }
 
     func togglePreview() {
+        revealedID = nil
         expanded.toggle()
         defaults?.set(expanded, forKey: "previewExpanded")
         onResize?()
@@ -511,6 +598,7 @@ final class PanelModel: ObservableObject {
     }
 
     func showSettings(_ value: Bool) {
+        revealedID = nil
         recording = false
         settings = value
         if !value { onPosition?() }

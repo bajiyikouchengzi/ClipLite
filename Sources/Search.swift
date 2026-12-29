@@ -5,6 +5,7 @@ final class ClipSearch {
         let letters: String
         let initials: String
         let tokens: [Substring]
+        let cost: Int
 
         static func input(_ clip: Clip) -> String {
             let content = clip.kind == .file ? clip.title : clip.text
@@ -14,7 +15,9 @@ final class ClipSearch {
         init(input: String, latin: String?) {
             let words = input.split { !$0.isLetter && !$0.isNumber }
             tokens = words.filter { (3...64).contains($0.utf8.count) && $0.utf8.allSatisfy { $0 < 128 } }
+            let base = input.utf8.count + tokens.count * MemoryLayout<Substring>.stride
             guard let latin else {
+                cost = base
                 letters = ""
                 initials = ""
                 return
@@ -23,6 +26,7 @@ final class ClipSearch {
                 .lowercased().split { !$0.isLetter && !$0.isNumber }
             letters = parts.joined()
             initials = String(parts.compactMap(\.first))
+            cost = base + letters.utf8.count + initials.utf8.count
         }
 
         func score(_ word: String) -> Int? {
@@ -51,6 +55,29 @@ final class ClipSearch {
     private let queue = OperationQueue()
     private weak var current: Operation?
     private var cache: [UUID: Index] = [:]
+    private var cacheCost = 0
+    private let budget = 8 * 1024 * 1024
+
+    // 仅在主线程读取上次已完成检索的提示；索引本身只由串行队列操作。
+    private var hasIndex = false
+
+    func delay(for filter: SearchFilter, count: Int, bytes: Int) -> TimeInterval {
+        if bytes > 2 * 1024 * 1024 { return 0.045 }
+        let phonetic = filter.words.contains { word in
+            word.utf8.count <= 128 && word.allSatisfy { $0.isASCII && $0.isLetter }
+        }
+        if count > 500 { return phonetic && !hasIndex ? 0.035 : 0.018 }
+        if phonetic { return hasIndex ? 0.010 : 0.020 }
+        return 0.005
+    }
+
+    func releaseIndexes() {
+        hasIndex = false
+        queue.addOperation { [weak self] in
+            self?.cache.removeAll()
+            self?.cacheCost = 0
+        }
+    }
 
     init() {
         queue.maxConcurrentOperationCount = 1
@@ -65,6 +92,7 @@ final class ClipSearch {
         queue.addOperation { [weak self] in
             guard let self else { return }
             self.cache = self.cache.filter { ids.contains($0.key) }
+            self.cacheCost = self.cache.values.reduce(0) { $0 + $1.cost }
         }
     }
 
@@ -77,8 +105,11 @@ final class ClipSearch {
         operation.addExecutionBlock { [weak self, weak operation] in
             guard let self, let operation else { return }
             let matches = self.rank(clips, query: query) { operation.isCancelled }
+            let indexed = !self.cache.isEmpty
             DispatchQueue.main.async {
-                if !operation.isCancelled { completion(matches) }
+                guard !operation.isCancelled else { return }
+                self.hasIndex = indexed
+                completion(matches)
             }
         }
         current = operation
@@ -131,7 +162,17 @@ final class ClipSearch {
         nextClip: for clip in clips {
             if cancelled() { return [] }
             guard filter.accepts(clip) else { continue }
+            // 临时记录可按类型和来源筛选，不以正文匹配或构建拼音索引。
+            if clip.isTemporary {
+                let matches = terms.allSatisfy { word, _ in
+                    clip.title.contains(word) || clip.source.localizedCaseInsensitiveContains(word)
+                }
+                guard matches else { continue }
+                ranked.append((clip, 0))
+                continue
+            }
             var total = 0
+            var index: Index?
             for (word, fuzzy) in terms {
                 if clip.source.localizedCaseInsensitiveContains(word)
                     || clip.text.localizedCaseInsensitiveContains(word)
@@ -143,8 +184,17 @@ final class ClipSearch {
                     continue
                 }
                 guard fuzzy else { continue nextClip }
-                if cache[clip.id] == nil { cache[clip.id] = makeIndex(clip, phrases: &phrases) }
-                guard let score = cache[clip.id]?.score(word) else { continue nextClip }
+                if index == nil { index = cache[clip.id] }
+                if index == nil {
+                    let built = makeIndex(clip, phrases: &phrases)
+                    index = built
+                    // 达到估算预算后仅在本条查询内复用，不能因此漏掉匹配结果。
+                    if cacheCost + built.cost <= budget {
+                        cache[clip.id] = built
+                        cacheCost += built.cost
+                    }
+                }
+                guard let score = index?.score(word) else { continue nextClip }
                 total += score
             }
             ranked.append((clip, total))

@@ -39,6 +39,9 @@ struct Clip: Identifiable, Codable {
     var snippetTitle: String?
     var shortcutSlot: Int?
     var rtf: Data?
+    // 只标记新采集的敏感文本，进入归档队列前即剔除。
+    var sensitiveUntil: Date?
+    var isTemporary: Bool { sensitiveUntil != nil }
 
     init(
         id: UUID = UUID(),
@@ -62,6 +65,7 @@ struct Clip: Identifiable, Codable {
     }
 
     var title: String {
+        if isTemporary { return "••••••••  敏感内容" }
         if let snippetTitle { return snippetTitle }
         if kind == .file {
             let names = files.map(\.lastPathComponent)
@@ -70,21 +74,26 @@ struct Clip: Identifiable, Codable {
         return text.prefix(160).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    // 只检查常见验证码和带明确标记的凭据，不尝试推断所有敏感文本。
+    // 正则只编译一次，限制扫描范围，避免在主线程全文匹配大段代码。
+    private static let sensitivePattern = try! NSRegularExpression(
+        pattern: #"(?i)(?:验证码|动态口令|verification code|one.time code|\bOTP\b).{0,24}\d{4,8}|(?:password|passwd|api[_-]?key|access[_-]?token|密码)\s*[:=：]\s*\S+|bearer\s+\S{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"#
+    )
+
     var possiblySensitive: Bool {
         guard kind == .text || kind == .link else { return false }
-        let sample = String(text.prefix(2048))
-        let pattern =
-            #"(?i)(?:验证码|动态口令|verification code|one.time code|\bOTP\b).{0,24}\d{4,8}|(?:password|passwd|api[_-]?key|access[_-]?token|密码)\s*[:=：]\s*\S+|bearer\s+\S{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"#
-        return sample.range(of: pattern, options: .regularExpression) != nil
+        let sample = String(text.unicodeScalars.prefix(2048))
+        let range = NSRange(sample.startIndex..., in: sample)
+        return Self.sensitivePattern.firstMatch(in: sample, range: range) != nil
     }
 
     var files: [URL] {
         text.split(separator: "\n").compactMap { URL(string: String($0)) }.filter(\.isFileURL)
     }
 
+    var searchBytes: Int { text.utf8.count + (recognized?.utf8.count ?? 0) }
+
     var size: Int {
-        (data?.count ?? 0) + text.utf8.count + (rtf?.count ?? 0) + (recognized?.utf8.count ?? 0)
+        (data?.count ?? 0) + (rtf?.count ?? 0) + searchBytes
     }
 
     var dimensions: String? {
@@ -101,18 +110,38 @@ struct Clip: Identifiable, Codable {
 
     private static let thumbnails: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.totalCostLimit = 10 * 1024 * 1024
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
+    // 大图与列表分开计费，隐藏面板后可以单独释放预览。
+    private static let previews: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 6 * 1024 * 1024
         return cache
     }()
 
     static func clearThumbnails() {
         thumbnails.removeAllObjects()
+        clearPreviews()
+    }
+
+    static func clearPreviews() {
+        previews.removeAllObjects()
+    }
+
+    fileprivate func discardImages() {
+        guard kind == .image else { return }
+        Self.thumbnails.removeObject(forKey: "\(id)-100" as NSString)
+        Self.previews.removeObject(forKey: "\(id)-720" as NSString)
+        Self.previews.removeObject(forKey: "\(id)-1200" as NSString)
     }
 
     func thumbnail(pixels: Int) -> NSImage? {
         guard let data else { return nil }
         let key = "\(id)-\(pixels)" as NSString
-        if let cached = Self.thumbnails.object(forKey: key) {
+        let cache = pixels > 100 ? Self.previews : Self.thumbnails
+        if let cached = cache.object(forKey: key) {
             return cached
         }
         // 列表只解码缩略图，不把原始大图常驻在显存里。
@@ -127,7 +156,7 @@ struct Clip: Identifiable, Codable {
             return nil
         }
         let result = NSImage(cgImage: cg, size: .zero)
-        Self.thumbnails.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height)
+        cache.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height)
         return result
     }
 
@@ -214,9 +243,23 @@ struct RecentDeletion {
 }
 
 struct History {
+    static let byteLimit = 48 * 1024 * 1024
     private(set) var entries: [Clip] = []
     var limit: Int
     private(set) var byteCount = 0
+    // 图片和富文本原件不参与检索，不能让一张大截图拖慢所有中文短查询。
+    private(set) var searchBytes = 0
+
+    private mutating func account(_ item: Clip, adding: Bool) {
+        let sign = adding ? 1 : -1
+        byteCount += sign * item.size
+        searchBytes += sign * item.searchBytes
+    }
+
+    private mutating func recount() {
+        byteCount = entries.reduce(0) { $0 + $1.size }
+        searchBytes = entries.reduce(0) { $0 + $1.searchBytes }
+    }
 
     init(limit: Int = 500) { self.limit = limit }
 
@@ -226,48 +269,55 @@ struct History {
             $0.kind == item.kind && $0.text == item.text && $0.data == item.data
         }) {
             let previous = entries.remove(at: i)
-            byteCount -= previous.size
-            newest.favorite = previous.favorite || newest.favorite
+            previous.discardImages()
+            account(previous, adding: false)
+            newest.favorite = !newest.isTemporary && (previous.favorite || newest.favorite)
             newest.tags = newest.tags ?? previous.tags
             newest.recognized = newest.recognized ?? previous.recognized
         }
         entries.insert(newest, at: 0)
-        byteCount += newest.size
+        account(newest, adding: true)
         trim()
     }
 
     mutating func trim() {
         // 同时限制条数和原始数据量，避免连续复制截图导致内存无限增长。
         // 维护增量计数，避免每次复制都重新遍历全部历史。
-        while entries.count > max(0, limit) || byteCount > 48 * 1024 * 1024 {
+        while entries.count > max(0, limit) || byteCount > Self.byteLimit {
             let index = entries.lastIndex(where: { !$0.favorite }) ?? (entries.count - 1)
-            byteCount -= entries.remove(at: index).size
+            discard(at: index)
         }
     }
 
     mutating func remove(_ id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        byteCount -= entries.remove(at: index).size
+        discard(at: index)
+    }
+
+    private mutating func discard(at index: Int) {
+        let removed = entries.remove(at: index)
+        removed.discardImages()
+        account(removed, adding: false)
     }
 
     mutating func remove(ids: Set<UUID>, includeFavorites: Bool) -> Int {
         let count = entries.count
         entries.removeAll { ids.contains($0.id) && (includeFavorites || !$0.favorite) }
-        byteCount = entries.reduce(0) { $0 + $1.size }
+        recount()
         return count - entries.count
     }
 
     mutating func restore(_ deletion: RecentDeletion) -> Bool {
         let clip = deletion.clip
         // 不挤掉删除后新复制的内容，也不覆盖重新复制的同一条记录。
-        guard entries.count < limit, byteCount + clip.size <= 48 * 1024 * 1024,
+        guard entries.count < limit, byteCount + clip.size <= Self.byteLimit,
             !entries.contains(where: {
                 $0.id == clip.id || ($0.kind == clip.kind && $0.text == clip.text && $0.data == clip.data)
             })
         else { return false }
         let index = entries.firstIndex { $0.id == deletion.nextID } ?? entries.endIndex
         entries.insert(clip, at: index)
-        byteCount += clip.size
+        account(clip, adding: true)
         return true
     }
 
@@ -279,10 +329,10 @@ struct History {
 
     mutating func annotate(_ id: UUID, tags: [String]? = nil, recognized: String? = nil) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        byteCount -= entries[index].size
+        account(entries[index], adding: false)
         if let tags { entries[index].tags = tags }
         if let recognized { entries[index].recognized = recognized }
-        byteCount += entries[index].size
+        account(entries[index], adding: true)
         entries[index].revision = UUID()
         trim()
     }
@@ -291,7 +341,7 @@ struct History {
         let count = entries.count
         entries.removeAll { !$0.favorite && $0.date < cutoff }
         guard entries.count != count else { return false }
-        byteCount = entries.reduce(0) { $0 + $1.size }
+        recount()
         return true
     }
 

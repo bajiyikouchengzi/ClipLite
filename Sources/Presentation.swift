@@ -20,6 +20,7 @@ extension HistoryRow {
     }
 
     func dragItem() -> NSItemProvider {
+        guard !clip.isTemporary, !model.searching else { return NSItemProvider() }
         if clip.kind == .image, let bytes = clip.data {
             let provider = NSItemProvider()
             provider.registerDataRepresentation(

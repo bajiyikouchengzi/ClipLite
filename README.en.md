@@ -24,27 +24,31 @@ ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline
 
 ## Small footprint, fast search
 
-The universal DMG is just **4.18 MB**. Over two minutes in the background after a restart, ClipLite used about **45 MiB** of memory (median) and averaged **0.06% CPU**.
-
-With 500 entries (the default limit), results for “窗口” (window) were ready about **47 ms** after typing stopped.
+The universal DMG is **4.27 MB**. With 500 short text entries, median time to results for “窗口” (window) fell from 47.3 ms to **12.1 ms**, a **74%** reduction.
 
 | Median search time | 500 entries | 2,000 entries |
 | --- | ---: | ---: |
-| Chinese text: 窗口 | **47.3 ms** | 51.7 ms |
-| Pinyin: `jiantie` (already indexed) | **47.9 ms** | 54.0 ms |
-| First Pinyin search: `jtb` (includes indexing) | 95.9 ms | 125.0 ms |
+| Chinese text: 窗口 | **12.1 ms** | 24.4 ms |
+| Pinyin: `jiantie` (already indexed) | **12.9 ms** | 26.4 ms |
+| First Pinyin search: `jtb` (includes indexing) | 66.0 ms | 114.1 ms |
 
-> ClipLite 1.1.1 · Apple M4 · 32 GB · macOS 27.2. Background measurements used the installed app. Search tests used short synthetic texts and included the 45 ms input delay, but not screen rendering. Memory use varies with clipboard contents and time since launch. [Full benchmark report (中文)](docs/performance-1.1.1.md)
+> ClipLite 1.2.0 · Apple M4 · 32 GB · macOS 27.2. In isolated tests, the app averaged **0.03% CPU** at idle with an empty history. Memory footprint was **39.4 MiB** after searching 500 synthetic entries and hiding the panel. Timings include input delay but exclude rendering. Results vary with content and system load. [Full benchmark report (中文)](docs/performance-1.2.0.md)
 
 ## Download and update
 
-[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.1.1/ClipLite-1.1.1-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.1.1) · macOS 14+, Apple Silicon and Intel.
+[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.2.0/ClipLite-1.2.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.2.0) · macOS 14+, Apple Silicon and Intel.
 
 Drag ClipLite into Applications, eject the disk image and open the installed app. This release is ad hoc signed, **not Developer ID signed or notarized**. For an unidentified-developer alert, first verify the source and checksum. If you trust the file, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **Privacy & Security → Open Anyway**. Managed Macs may restrict this. Do not proceed if the checksum differs or macOS reports damage or malware.
 
 Choose **检查更新…** (Check for Updates) in the menu bar or settings. [Sparkle](https://sparkle-project.org/) checks GitHub on request and verifies the signed feed and archive before installation. No clipboard content is sent. Save drafts and any in-memory history you need before restarting. Older builds without the updater require a one-time manual installation.
 
-## What’s new in 1.1.1
+## What’s new in 1.2.0
+
+- The previous list stays visible until new results are ready. During consecutive copies, median capture time fell from **233 ms to 53.2 ms**. Polling slows down again when idle. [Changelog (中文)](CHANGELOG.md)
+- Newly detected sensitive text is masked and kept in memory for five minutes by default. Hold **Option** in the preview to reveal it, or choose to skip capture. Detection can miss sensitive content.
+- View storage by content type and clear image and search caches in **设置 → 存储**.
+
+## Resizing the panel
 
 Drag a panel edge or the bottom-right corner to resize. The app remembers your dimensions when you release the mouse. You can also adjust the width and height in **设置 → 窗口**. Press **⌘ 0** to restore 590 × 466 pt without changing your other preferences. The preview adds 326 pt to the width.
 
@@ -56,7 +60,7 @@ Use macOS 14 or later with Xcode or its Command Line Tools (`xcode-select --inst
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.1.1/ClipLite.app
+open build/1.2.0/ClipLite.app
 ```
 
 Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional and requires macOS Accessibility permission.

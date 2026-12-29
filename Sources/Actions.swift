@@ -146,7 +146,9 @@ extension PanelModel {
             }
             items.append(.clearMarks)
         }
-        if let clip = selected {
+        if let clip = selected, clip.isTemporary {
+            items += [.copy, .preview]
+        } else if let clip = selected {
             items.append(.copy)
             if clip.kind == .link { items.append(.cleanLink) }
             if clip.editable { items += [.edit, .mark, .plain] }
@@ -162,7 +164,7 @@ extension PanelModel {
         }
         items += [.pin, .settings, .resetSize, .newSnippet]
         if category == .snippet { items += [.importSnippets, .exportSnippets] }
-        if let selected, selected.editable {
+        if let selected, selected.editable, !selected.isTemporary {
             items += Transformation.allCases.filter { $0 != .diff }.map(Command.transform)
         }
         if selected != nil { items.append(.remove) }
@@ -171,6 +173,8 @@ extension PanelModel {
     }
 
     func showActions() {
+        guard !searching else { return }
+        revealedID = nil
         actionQuery = ""
         page = .actions
     }
@@ -191,6 +195,16 @@ extension PanelModel {
     }
 
     func run(_ command: Command) {
+        guard !searching else { return }
+        if selected?.isTemporary == true {
+            // 快捷键也走同一份限制，避免绕过右键菜单把正文带入编辑器或常用片段。
+            switch command {
+            case .copy, .preview, .remove, .pin, .settings, .resetSize, .newSnippet,
+                .startSequence, .stopSequence, .clearMarks, .merge:
+                break
+            default: return
+            }
+        }
         if page != nil { closeTools() }
         switch command {
         case .newSnippet: beginSnippet()
@@ -293,6 +307,7 @@ extension PanelModel {
     }
 
     func mark(_ clip: Clip) {
+        guard !clip.isTemporary, !searching else { return }
         guard clip.editable || clip.kind == .image else {
             flash("请选择文本、链接或图片")
             return
@@ -314,6 +329,7 @@ extension PanelModel {
     }
 
     func useSelection(copyOnly: Bool = false) {
+        guard !searching else { return }
         if marked.isEmpty {
             if let selected { use(selected, copyOnly: copyOnly) }
             return
@@ -363,12 +379,16 @@ extension PanelModel {
             return
         }
         let item = Clip.plain(draft)
+        if save && skipSensitive && item.possiblySensitive {
+            flash("已开启过滤，未保存敏感文本")
+            return
+        }
         closeTools()
         marked.removeAll()
         if save {
             resetBrowser()
             add(item, keepSelection: false)
-            flash("已另存为新记录")
+            flash(item.possiblySensitive ? "敏感文本仅临时保留" : "已另存为新记录")
         } else {
             onUse?(item, canPaste)
         }
@@ -389,7 +409,8 @@ extension PanelModel {
                     self.flash(output == nil ? "识别失败，请检查图片" : "图片中没有找到文字")
                     return
                 }
-                if output.utf8.count <= 262144 {
+                // OCR 是用户主动请求的操作；疑似敏感结果只在编辑器展示，不附加到图片存档。
+                if output.utf8.count <= 262144 && !Clip.plain(output).possiblySensitive {
                     self.annotate(clip.id, text: output)
                 }
                 self.edit(output, title: "识别结果 · OCR")

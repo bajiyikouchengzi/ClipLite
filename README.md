@@ -32,21 +32,19 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 ## 轻量常驻，快速搜索
 
-通用版 DMG 仅 **4.18 MB**。重启后连续采样约 2 分钟，后台内存占用中位数约 **45 MiB**，平均 CPU 占用 **0.06%**。
-
-在 500 条历史记录（默认上限）中搜索「窗口」，从输入结束到结果就绪的中位耗时为 **47 毫秒**。
+通用版 DMG 仅 **4.27 MB**。在 500 条短文本中搜索「窗口」，结果就绪中位耗时从 47.3 ms 降至 **12.1 ms**，比上一版缩短约 **74%**。
 
 | 搜索耗时（中位数） | 500 条 | 2,000 条 |
 | --- | ---: | ---: |
-| 中文「窗口」 | **47.3 ms** | 51.7 ms |
-| 拼音 `jiantie`（已有索引） | **47.9 ms** | 54.0 ms |
-| 首次拼音搜索 `jtb`（含建立索引） | 95.9 ms | 125.0 ms |
+| 中文「窗口」 | **12.1 ms** | 24.4 ms |
+| 拼音 `jiantie`（已有索引） | **12.9 ms** | 26.4 ms |
+| 首次拼音搜索 `jtb`（含建立索引） | 66.0 ms | 114.1 ms |
 
-> ClipLite 1.1.1 · Apple M4 · 32 GB · macOS 27.2。后台占用来自已安装的应用；搜索使用模拟短文本，含 45 毫秒输入等待，不含屏幕绘制。实际占用随历史内容和使用时长变化。[查看完整测试报告](docs/performance-1.1.1.md)
+> ClipLite 1.2.0 · Apple M4 · 32 GB · macOS 27.2。隔离测试中，空历史后台平均 CPU 占用约 **0.03%**，500 条短文本搜索后隐藏面板，内存足迹约 **39.4 MiB**。搜索含输入等待，不含屏幕绘制。实际占用随历史内容和使用时长变化。[完整测试报告](docs/performance-1.2.0.md)
 
 ## 下载安装
 
-**[下载 ClipLite 1.1.1 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.1.1/ClipLite-1.1.1-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.1.1) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.2.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.2.0/ClipLite-1.2.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.2.0) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -58,7 +56,13 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 更新使用 [Sparkle](https://sparkle-project.org/)，默认不在后台检查。主动检查时会连接 GitHub 获取签名更新源，确认更新后下载 ZIP，先验签再解压。不会发送剪贴板或片段内容。详见[更新与校验](docs/guide.md#更新与校验)。
 
-## 1.1.1 新功能
+## 1.2.0 新功能
+
+- 搜索时保留上一屏列表，新结果就绪后再切换。连续复制时，收录中位耗时从 **233 ms 降至 53.2 ms**，空闲后恢复低频检查。[查看更新日志](CHANGELOG.md)
+- 新识别出的敏感文本默认遮罩，仅在内存中保留 5 分钟。在预览栏按住 **⌥** 临时查看，也可选择直接跳过。[查看保护范围](docs/guide.md#敏感文本保护120)
+- 在「设置 → 存储」查看各类历史和本地文件的占用，或释放图片和搜索缓存。
+
+## 窗口大小
 
 拖动面板边缘或右下角调整整窗大小，松手后自动记住尺寸。也可以在「设置 → 窗口」用无刻度滑块调节宽高。按 **⌘ 0** 恢复默认大小，不改变呼出位置和其他偏好。[查看窗口设置说明](docs/guide.md#窗口大小)
 
@@ -77,7 +81,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.1.1/ClipLite.app
+open build/1.2.0/ClipLite.app
 ```
 
 启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。

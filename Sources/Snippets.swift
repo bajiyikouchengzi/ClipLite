@@ -108,6 +108,7 @@ extension PanelModel {
     }
 
     func beginSnippet(_ clip: Clip? = nil) {
+        guard clip?.isTemporary != true else { return }
         notice = ""
         snippetDraft = Snippet()
         if let clip {

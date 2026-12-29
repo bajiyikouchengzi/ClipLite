@@ -36,7 +36,11 @@ git switch -c fix/category-navigation
 - [Upgrade.swift](Tests/Upgrade.swift)：旧存档迁移、加密、片段、筛选与转换。
 - [Stability.swift](Tests/Stability.swift)：历史容量、搜索取消、连续写入和滚动交互。
 
-更新界面时可从 `build/1.1.1/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+更新界面时可从 `build/1.2.0/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+
+### 长时间稳定性测试
+
+在已登录桌面的 Mac 上运行 `./soak.sh 180`（秒数可改为 86400 或 259200 进行 24 / 72 小时测试）。使用独立命名剪贴板、模拟文本和图片、屏幕外面板，循环执行搜索、切换、淘汰和缓存回收。每 30 秒输出运行秒数、轮数、条数、原始内容字节和进程内存足迹字节。测试检查计数与容量，在超过 62 秒时校验敏感记录实际定时过期。长测观察稳定阶段的趋势，不要将持续施压时的资源占用当作空闲数据。
 
 ### 搜索性能
 
@@ -53,7 +57,7 @@ swiftc -O Sources/History.swift Sources/Search.swift Tests/SearchPerformance.swi
 ```sh
 ./build.sh
 ./package.sh
-(cd build/1.1.1 && shasum -a 256 -c SHA256SUMS)
+(cd build/1.2.0 && shasum -a 256 -c SHA256SUMS)
 ```
 
 本机临时签名不等于 Developer ID 签名。另见 [1.0 验收记录](RELEASE-1.0.md)。

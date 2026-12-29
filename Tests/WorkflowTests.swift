@@ -210,6 +210,21 @@ extension Smoke {
         window.contentView = cleanup
         window.backgroundColor = .windowBackgroundColor
         try render("cleanup.png")
+        for tab in ["隐私", "存储"] {
+            let settings = NSHostingView(
+                rootView: SettingsContent(model: model, tab: tab)
+                    .buttonStyle(.plain)
+                    .background(Color(nsColor: .windowBackgroundColor))
+            )
+            settings.sizingOptions = []
+            window.contentView = settings
+            try render(tab == "存储" ? "storage.png" : "privacy.png")
+        }
+        model.add(.plain("验证码：123456"), keepSelection: false)
+        model.expanded = true
+        window.setContentSize(NSSize(width: Layout.width + Layout.preview, height: Layout.height))
+        window.contentView = host
+        try render("masked.png")
     }
 }
 

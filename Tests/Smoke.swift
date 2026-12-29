@@ -112,6 +112,12 @@ enum Smoke {
         precondition(key(125, "") && model.selected?.text == "Swift UI")
         precondition(key(2, "d", flags: .command) && model.selected?.favorite == true)
         model.query = "Swift"
+        let oldRows = model.results.map(\.id)
+        let count = board.changeCount
+        precondition(model.searching && oldRows.count == 2)
+        precondition(key(36, "") && key(18, "1", flags: .command))
+        precondition(key(51, "", flags: .command) && key(14, "e", flags: .command))
+        precondition(model.page == nil && board.changeCount == count && model.results.map(\.id) == oldRows)
         waitForSearch(model)
         precondition(!key(49, " "))
         precondition(!key(123, "") && !key(124, ""))

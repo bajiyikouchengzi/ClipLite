@@ -130,7 +130,12 @@ struct HistoryRow: View {
                 .lineLimit(1)
                 .truncationMode(clip.kind == .file ? .middle : .tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
+            if clip.isTemporary {
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                    .help("临时保留，不写入历史存档")
+            } else {
                 Button {
                     model.favorite(clip)
                 } label: {
@@ -140,9 +145,9 @@ struct HistoryRow: View {
                 .help("切换收藏  ⌘D")
                 .opacity(clip.favorite || hovering ? 1 : 0)
                 .allowsHitTesting(clip.favorite || hovering)
+                .frame(width: 16)
             }
-            .frame(width: 16)
-            if let tag = clip.tags?.first {
+            if !clip.isTemporary, let tag = clip.tags?.first {
                 Text("#" + tag)
                     .font(.caption)
                     .foregroundStyle(model.style.tint)
@@ -192,7 +197,12 @@ struct HistoryRow: View {
         .onDrag { dragItem() }
         .contextMenu {
             Button("复制") { model.use(clip, copyOnly: true) }
-            if clip.editable {
+            if clip.isTemporary {
+                Button("查看预览") {
+                    model.selectedID = clip.id
+                    if !model.expanded { model.togglePreview() }
+                }
+            } else if clip.editable {
                 if clip.kind == .snippet {
                     Button("编辑片段") { model.beginSnippet(clip) }
                 } else {
@@ -204,21 +214,25 @@ struct HistoryRow: View {
                 Button("识别图片文字") { model.recognize(clip) }
                 Button("加入拼图 / 取消选择") { model.mark(clip) }
             }
-            if clip.kind == .link {
+            if clip.kind == .link && !clip.isTemporary {
                 Button("净化链接") {
                     model.selectedID = clip.id
                     model.run(.cleanLink)
                 }
             }
-            if clip.kind != .snippet {
+            if clip.kind != .snippet && !clip.isTemporary {
                 Button("设置标签") {
                     model.selectedID = clip.id
                     model.run(.tags)
                 }
             }
-            Button(clip.favorite ? "取消收藏" : "收藏") { model.favorite(clip) }
+            if !clip.isTemporary {
+                Button(clip.favorite ? "取消收藏" : "收藏") { model.favorite(clip) }
+            }
             Divider()
-            Button("删除", role: .destructive) { model.remove(clip) }
+            if !clip.isTemporary {
+                Button("删除", role: .destructive) { model.remove(clip) }
+            }
             if clip.kind != .snippet {
                 Button("立即删除（不可撤销）", role: .destructive) { model.remove(clip, allowUndo: false) }
             }
@@ -479,12 +493,31 @@ struct PanelContent: View {
                 HStack(spacing: 0) {
                     HistoryList(model: model)
                         .id(model.category)
+                        .disabled(model.searching)
+                        .allowsHitTesting(!model.searching)
                         .frame(maxWidth: .infinity)
                     if model.expanded {
                         Divider()
                         Group {
-                            if let clip = model.selected {
+                            if let clip = model.selected, let deadline = clip.sensitiveUntil {
+                                VStack(spacing: 12) {
+                                    Image(systemName: "lock.shield").font(.title)
+                                    Text("敏感内容").font(.headline)
+                                    if model.revealedID == clip.id && deadline > Date() {
+                                        ScrollView {
+                                            Text(String(clip.text.prefix(4096))).privacySensitive()
+                                        }
+                                    } else {
+                                        Text("按住 ⌥ 临时查看，松开隐藏")
+                                    }
+                                    Text("仅在内存保留 · \(deadline.formatted(date: .omitted, time: .standard)) 清除")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(18)
+                            } else if let clip = model.selected {
                                 Preview(model: model, clip: clip).id(clip.id)
+                                    .disabled(model.searching)
                             } else {
                                 Text("选择记录以预览").foregroundStyle(.secondary)
                             }
@@ -497,7 +530,7 @@ struct PanelContent: View {
                 .frame(maxHeight: .infinity)
                 if model.style.footer || !model.notice.isEmpty || model.deletion != nil || model.sequence != nil {
                     Divider()
-                    footer
+                    footer.disabled(model.searching)
                 }
             }
         }
