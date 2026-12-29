@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Press ⌥ V to find what you copied earlier.</strong><br>
-  A native macOS menu bar clipboard manager with Pinyin search and on-device OCR.
+  A lightweight native macOS clipboard manager with fast Pinyin search and on-device OCR.
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · English · <a href="LICENSE">MIT</a>
+  <a href="README.md">简体中文</a> · English · <a href="#small-footprint-fast-search">Benchmarks</a> · <a href="LICENSE">MIT</a>
 </p>
 
 <p align="center">
@@ -21,6 +21,20 @@
 </p>
 
 ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline without an account. The app interface is currently in Simplified Chinese.
+
+## Small footprint, fast search
+
+The universal DMG is just **4.18 MB**. Over two minutes in the background after a restart, ClipLite used about **45 MiB** of memory (median) and averaged **0.06% CPU**.
+
+With 500 entries (the default limit), results for “窗口” (window) were ready about **47 ms** after typing stopped.
+
+| Median search time | 500 entries | 2,000 entries |
+| --- | ---: | ---: |
+| Chinese text: 窗口 | **47.3 ms** | 51.7 ms |
+| Pinyin: `jiantie` (already indexed) | **47.9 ms** | 54.0 ms |
+| First Pinyin search: `jtb` (includes indexing) | 95.9 ms | 125.0 ms |
+
+> ClipLite 1.1.1 · Apple M4 · 32 GB · macOS 27.2. Background measurements used the installed app. Search tests used short synthetic texts and included the 45 ms input delay, but not screen rendering. Memory use varies with clipboard contents and time since launch. [Full benchmark report (中文)](docs/performance-1.1.1.md)
 
 ## Download and update
 

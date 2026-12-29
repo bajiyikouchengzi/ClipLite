@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>按下 ⌥ V，找回刚才复制过的内容。</strong><br>
-  一款为中文搜索和键盘操作设计的 macOS 原生剪贴板管理器。
+  轻量的 macOS 原生剪贴板管理器，支持中文搜索、拼音搜索和键盘操作。
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bajiyikouchengzi/ClipLite/releases/latest">下载最新版</a> · 简体中文 · <a href="README.en.md">English</a> · <a href="docs/guide.md">使用手册</a> · <a href="CONTRIBUTING.md">参与贡献</a>
+  <a href="https://github.com/bajiyikouchengzi/ClipLite/releases/latest">下载最新版</a> · 简体中文 · <a href="README.en.md">English</a> · <a href="#轻量常驻快速搜索">性能实测</a> · <a href="docs/guide.md">使用手册</a> · <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
 <p align="center">
@@ -29,6 +29,20 @@
 刚复制的链接被下一次复制覆盖了？按 **⌥ V**，输入 `app:Safari url:`，选中链接后按回车，再到目标位置按 **⌘ V**。如果只记得中文读音，输入 `jtb` 也能搜到「剪贴板」。
 
 ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
+
+## 轻量常驻，快速搜索
+
+通用版 DMG 仅 **4.18 MB**。重启后连续采样约 2 分钟，后台内存占用中位数约 **45 MiB**，平均 CPU 占用 **0.06%**。
+
+在 500 条历史记录（默认上限）中搜索「窗口」，从输入结束到结果就绪的中位耗时为 **47 毫秒**。
+
+| 搜索耗时（中位数） | 500 条 | 2,000 条 |
+| --- | ---: | ---: |
+| 中文「窗口」 | **47.3 ms** | 51.7 ms |
+| 拼音 `jiantie`（已有索引） | **47.9 ms** | 54.0 ms |
+| 首次拼音搜索 `jtb`（含建立索引） | 95.9 ms | 125.0 ms |
+
+> ClipLite 1.1.1 · Apple M4 · 32 GB · macOS 27.2。后台占用来自已安装的应用；搜索使用模拟短文本，含 45 毫秒输入等待，不含屏幕绘制。实际占用随历史内容和使用时长变化。[查看完整测试报告](docs/performance-1.1.1.md)
 
 ## 下载安装
 
