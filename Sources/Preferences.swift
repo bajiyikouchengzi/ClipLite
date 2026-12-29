@@ -406,7 +406,7 @@ struct SettingsContent: View {
     var status: String {
         if !model.archiveWarning.isEmpty { return model.archiveWarning }
         if !model.shortcutActive { return "快捷键不可用，请点击快捷键重新录制" }
-        return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 48 MiB"
+        return "共 \(model.history.entries.count) 条 · 上限 \(model.historyLimit) 条或 \(model.history.capacityMiB) MiB"
     }
 
     func preference(

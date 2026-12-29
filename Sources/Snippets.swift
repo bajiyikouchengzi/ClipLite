@@ -53,9 +53,15 @@ struct Snippet: Codable, Identifiable {
         format.dateFormat = "yyyy-MM-dd"
         let date = format.string(from: now)
         format.dateFormat = "HH:mm:ss"
+        let time = format.string(from: now)
+        format.locale = Locale(identifier: "zh_CN")
+        format.dateFormat = "EEEE"
         // 剪贴板最后插入，复制进来的内容绝不再作为模板解释。
         return body.replacingOccurrences(of: "{{date}}", with: date)
-            .replacingOccurrences(of: "{{time}}", with: format.string(from: now))
+            .replacingOccurrences(of: "{{time}}", with: time)
+            .replacingOccurrences(of: "{{datetime}}", with: date + " " + time)
+            .replacingOccurrences(of: "{{weekday}}", with: format.string(from: now))
+            .replacingOccurrences(of: "{{timestamp}}", with: String(Int(now.timeIntervalSince1970)))
             .replacingOccurrences(of: "{{uuid}}", with: UUID().uuidString)
             .replacingOccurrences(of: "{{clipboard}}", with: clipboard ?? "")
     }
@@ -196,6 +202,7 @@ extension PanelModel {
 struct SnippetForm: View {
     @ObservedObject var model: PanelModel
     @FocusState private var focus: Bool
+    @State private var preview: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -215,20 +222,42 @@ struct SnippetForm: View {
                 TextField("标签，用空格分隔", text: $model.snippetDraft.tags)
             }
             .textFieldStyle(.roundedBorder)
-            TextEditor(text: $model.snippetDraft.body)
-                .font(.system(size: 14, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+            Group {
+                if let preview {
+                    ScrollView {
+                        Text(preview).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    TextEditor(text: $model.snippetDraft.body)
+                        .scrollContentBackground(.hidden)
+                }
+            }
+            .font(.system(size: 14, design: .monospaced))
+            .padding(8)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
             HStack {
-                Text("插入变量").foregroundStyle(.secondary)
-                ForEach(["date", "time", "uuid", "clipboard"], id: \.self) { name in
-                    Button {
-                        model.snippetDraft.body += "{{\(name)}}"
-                    } label: {
-                        Keycap("{{\(name)}}")
+                Menu("插入变量") {
+                    let variables = ["date", "time", "datetime", "weekday", "timestamp", "uuid", "clipboard"]
+                    ForEach(variables, id: \.self) { name in
+                        Button("{{\(name)}}") { model.snippetDraft.body += "{{\(name)}}" }
                     }
                 }
+                .disabled(preview != nil)
+                Menu("追加示例") {
+                    Button("每日进展") {
+                        model.snippetDraft.body += "{{date}} · {{weekday}}\n已完成：\n待跟进：\n明日计划："
+                    }
+                    Button("问题反馈") {
+                        model.snippetDraft.body += "时间：{{datetime}}\n复现步骤：\n实际结果：{{clipboard}}"
+                    }
+                }
+                .disabled(preview != nil)
+                Spacer()
+                Button(preview == nil ? "预览展开结果" : "返回编辑") {
+                    // 预览不读取系统剪贴板，避免在编辑器中意外展示私密文本。
+                    preview = preview == nil ? model.snippetDraft.expand(clipboard: "〔当前剪贴板〕") : nil
+                }
+                .foregroundStyle(model.style.tint)
             }
             Divider()
             HStack {

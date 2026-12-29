@@ -28,6 +28,9 @@ struct ToolContent: View {
 
     var heading: String {
         switch model.page {
+        case .split: return "拆分并顺序粘贴"
+        case .queue: return "管理粘贴队列"
+        case .exportFile: return "生成文件"
         case .snippet: return "常用片段"
         case .tags: return "设置标签"
         case .deleteSnippet: return "删除片段"
@@ -65,6 +68,11 @@ struct ToolContent: View {
             Divider()
             switch model.page {
             case .actions: actions
+            case .queue, .split: QueueView(model: model)
+            case .exportFile:
+                if let clip = model.history.entries.first(where: { $0.id == model.toolSourceID }) {
+                    FileExportView(model: model, clip: clip)
+                }
             case .editor: editor
             case .snippet: SnippetForm(model: model)
             case .tags:

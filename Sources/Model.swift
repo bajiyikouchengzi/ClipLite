@@ -58,6 +58,17 @@ final class PanelModel: ObservableObject {
             if persistent { save() }
         }
     }
+    func setCapacity(_ value: Int) {
+        guard History.capacities.contains(value), value != history.capacityMiB else { return }
+        defaults?.set(value, forKey: "historyCapacityMiB")
+        discardUndo()
+        history.capacityMiB = value
+        history.trim()
+        if persistent { save() }
+        purgeCaches()
+        refresh(keepingSelection: true)
+    }
+
     @Published var historyLimit = 500 {
         didSet {
             defaults?.set(historyLimit, forKey: "historyLimit")
@@ -81,6 +92,7 @@ final class PanelModel: ObservableObject {
     var resumeTimer: Timer?
     var mediaToken = UUID()
     var snippetFile: URL?
+    var temporaryFiles = Set<URL>()
     var readTemplateClipboard: (() -> String?)?
     var storageBlocked = false
     var snippetsBlocked = false
@@ -106,6 +118,18 @@ final class PanelModel: ObservableObject {
     }
     @Published var marked: [UUID] = []
     @Published var page: ToolPage?
+    var toolSourceID: UUID?
+    @Published var showingFilters = false
+    @Published var filters = QuickFilters() {
+        didSet {
+            if !resetting && filters != oldValue { refresh() }
+        }
+    }
+
+    func toggleFilters() {
+        showingFilters.toggle()
+        if !showingFilters { filters = QuickFilters() }
+    }
     @Published var draft = ""
     @Published var draftTitle = ""
     @Published var actionIndex = 0
@@ -245,7 +269,8 @@ final class PanelModel: ObservableObject {
         encryptHistory = defaults.bool(forKey: "encryptHistory")
         let limit = defaults.integer(forKey: "historyLimit")
         historyLimit = [100, 500, 1000, 2000].contains(limit) ? limit : 500
-        history.limit = historyLimit
+        let capacity = defaults.integer(forKey: "historyCapacityMiB")
+        history = History(limit: historyLimit, capacityMiB: capacity)
         position = Position(rawValue: defaults.string(forKey: "position") ?? "") ?? .center
         windowSize = Self.savedWindowSize(from: defaults)
         ignored = defaults.dictionary(forKey: "ignored") as? [String: String] ?? [:]
@@ -274,7 +299,7 @@ final class PanelModel: ObservableObject {
         }
         if persistent {
             do {
-                history = try archive.load(limit: historyLimit)
+                history = try archive.load(limit: historyLimit, capacityMiB: history.capacityMiB)
                 if archive.encrypted { encryptHistory = true }
                 if archive.needsMigration || (encryptHistory && !archive.encrypted) {
                     save()
@@ -293,7 +318,9 @@ final class PanelModel: ObservableObject {
     }
 
     func resetBrowser() {
+        if showingFilters { showingFilters = false }
         resetting = true
+        if filters != QuickFilters() { filters = QuickFilters() }
         if !query.isEmpty { query = "" }
         if category != .all { category = .all }
         resetting = false
@@ -316,7 +343,7 @@ final class PanelModel: ObservableObject {
         pendingSearch = nil
         search.cancel()
         if !keepingSelection && !marked.isEmpty { marked.removeAll() }
-        let items = category == .snippet ? snippets.map(\.clip) : history.filtered(category)
+        let items = category == .snippet ? snippets.map(\.clip) : filters.apply(history.filtered(category))
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if term.isEmpty {
             highlightWords = []
@@ -442,6 +469,7 @@ final class PanelModel: ObservableObject {
     }
 
     func finish() {
+        for url in temporaryFiles { discardFile(url) }
         expiryTimer?.invalidate()
         archive.finish()
     }

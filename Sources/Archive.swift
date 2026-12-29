@@ -117,7 +117,7 @@ final class Archive {
         self.keyProvider = keyProvider
     }
 
-    func load(limit: Int = 500) throws -> History {
+    func load(limit: Int = 500, capacityMiB: Int = 48) throws -> History {
         try queue.sync {
             do {
                 let manager = FileManager.default
@@ -171,7 +171,7 @@ final class Archive {
                 versions = Dictionary(
                     uniqueKeysWithValues: clips.filter { ids.contains($0.id) }.map { ($0.id, $0.revision ?? $0.id) })
                 blocked = false
-                var history = History(limit: limit)
+                var history = History(limit: limit, capacityMiB: capacityMiB)
                 for clip in clips.sorted(by: { $0.date < $1.date }) { history.add(clip) }
                 return history
             } catch {

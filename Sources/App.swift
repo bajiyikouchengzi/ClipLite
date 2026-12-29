@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let label = model.shortcutActive ? "打开 ClipLite    \(model.shortcut.label)" : "打开 ClipLite"
         menu.addItem(withTitle: label, action: #selector(openPanel), keyEquivalent: "").target = self
         if let queue = model.sequence {
+            menu.addItem(withTitle: "管理粘贴队列…", action: #selector(openQueue), keyEquivalent: "").target = self
             menu.addItem(
                 withTitle: "结束顺序粘贴（⌃⌥ V · \(queue.progress)）",
                 action: #selector(cancelSequence), keyEquivalent: ""
@@ -238,6 +239,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func openPanel() { show() }
     @objc func openSettings() { show(settings: true) }
+
+    @objc func openQueue() {
+        guard model.page != .editor, model.page != .snippet else { return }
+        show()
+        model.run(.queue)
+    }
     @objc func togglePause() { model.paused.toggle() }
 
     @objc private func wokeFromSleep() {
@@ -292,7 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         changeCount = count
         let app = NSWorkspace.shared.frontmostApplication
         guard !model.excluded(app?.bundleIdentifier) else { return }
-        if let item = Clip.read(from: board, app: app), changeCount == board.changeCount {
+        if let item = Clip.read(from: board, app: app, imageLimit: model.history.imageLimit),
+            changeCount == board.changeCount
+        {
             if timer != nil { updatePolling(copied: true) }
             model.add(item, keepSelection: panel.isVisible && !model.results.isEmpty)
         }
@@ -567,6 +576,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 model.flash("已结束顺序粘贴")
             } else if !model.query.isEmpty {
                 model.query = ""
+            } else if model.showingFilters {
+                model.toggleFilters()
             } else {
                 panel.orderOut(nil)
             }
@@ -577,6 +588,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         guard !model.settings else { return false }
+        if flags == .command && key == "f" && model.category != .snippet {
+            model.toggleFilters()
+            return true
+        }
         // 沿用上一帧列表时，仍允许继续输入、编辑搜索词和切换分类，禁止误用旧行。
         if model.searching {
             if flags.isEmpty && [36, 76, 125, 126].contains(event.keyCode) { return true }

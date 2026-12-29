@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StorageUsage: View {
     @ObservedObject var model: PanelModel
+    @State private var pendingCapacity: Int?
     @State private var disk: (database: Int, snippets: Int)?
 
     private struct DiskSnapshot: Equatable {
@@ -38,8 +39,38 @@ struct StorageUsage: View {
         VStack(alignment: .leading, spacing: 10) {
             LabeledContent("历史记录", value: "\(history.entries.count) / \(history.limit) 条")
             ProgressView(value: Double(history.entries.count), total: Double(history.limit))
-            LabeledContent("历史原始内容", value: "\(size(history.byteCount)) / 48 MiB")
-            ProgressView(value: Double(history.byteCount), total: Double(History.byteLimit))
+            LabeledContent("历史内容 · 已用 \(size(history.byteCount))") {
+                Picker("容量上限", selection: Binding(
+                    get: { history.capacityMiB },
+                    set: { value in
+                        if value * 1024 * 1024 < history.byteCount {
+                            pendingCapacity = value
+                        } else {
+                            pendingCapacity = nil
+                            model.setCapacity(value)
+                        }
+                    }
+                )) {
+                    ForEach(History.capacities, id: \.self) { capacity in
+                        Text("\(capacity) MiB").tag(capacity)
+                    }
+                }
+                .frame(width: 200)
+            }
+            ProgressView(value: Double(history.byteCount), total: Double(history.byteLimit))
+            if let capacity = pendingCapacity {
+                HStack {
+                    Text("降至 \(capacity) MiB 将删除超额记录，可能含收藏。")
+                    Spacer()
+                    Button("取消") { pendingCapacity = nil }
+                    Button("确认缩减") {
+                        model.setCapacity(capacity)
+                        pendingCapacity = nil
+                    }
+                    .foregroundStyle(.red)
+                }
+                .font(.caption)
+            }
             HStack {
                 ForEach([Category.text, .image, .link, .file], id: \.self) { type in
                     VStack(alignment: .leading, spacing: 4) {
@@ -50,7 +81,7 @@ struct StorageUsage: View {
                 }
             }
             .font(.caption)
-            Text("任一上限达到后优先移除最早的非收藏。原始内容大小不等于应用内存。")
+            Text("单图上限 \(history.imageLimit / 1048576) MiB。超容量先淘汰旧的非收藏图片。上限不预分配，图片越多，内存占用越高。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LabeledContent("本地数据库", value: disk.map { size($0.database) } ?? "…")

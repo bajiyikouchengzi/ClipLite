@@ -18,7 +18,7 @@ enum Soak {
         }
         precondition(status == 0)
         let history = model.history
-        precondition(history.entries.count <= history.limit && history.byteCount <= History.byteLimit)
+        precondition(history.entries.count <= history.limit && history.byteCount <= history.byteLimit)
         precondition(history.byteCount == history.entries.reduce(0) { $0 + $1.size })
         precondition(history.searchBytes == history.entries.reduce(0) { $0 + $1.searchBytes })
         print(Int(now - start), round, history.entries.count, history.byteCount, usage.ri_phys_footprint)

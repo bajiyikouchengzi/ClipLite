@@ -9,6 +9,7 @@ enum Position: String, CaseIterable {
 
 enum ToolPage {
     case actions, editor, recognizing, processing, image, snippet, deleteSnippet, tags
+    case split, queue, exportFile
 }
 
 enum Command: Hashable {
@@ -38,11 +39,17 @@ enum Command: Hashable {
     case startSequence
     case stopSequence
     case cleanLink
+    case split, queue, exportFile, filenames, duplicateSnippet
 
     var title: String {
         switch self {
         case .transform(let tool): return tool.rawValue
         case .media(let task): return task.rawValue
+        case .split: return "拆分并顺序粘贴"
+        case .queue: return "管理粘贴队列"
+        case .exportFile: return "生成文件 · 另存、复制或拖出"
+        case .filenames: return "复制文件名"
+        case .duplicateSnippet: return "复制片段为新模板"
         case .copy: return "复制"
         case .edit: return "编辑内容"
         case .favorite: return "切换收藏"
@@ -80,7 +87,11 @@ enum Command: Hashable {
         case .exportSnippets: return "square.and.arrow.up"
         case .tags: return "tag"
         case .plain: return "text.alignleft"
-        case .finder, .path: return "folder"
+        case .finder, .path, .filenames: return "folder"
+        case .split: return "scissors"
+        case .queue: return "list.number"
+        case .exportFile: return "doc.badge.plus"
+        case .duplicateSnippet: return "doc.on.doc"
         case .clearMarks: return "xmark.circle"
         case .startSequence: return "list.number"
         case .stopSequence: return "stop.circle"
@@ -135,7 +146,7 @@ extension PanelModel {
     }
 
     var commands: [Command] {
-        var items: [Command] = sequence == nil ? [] : [.stopSequence]
+        var items: [Command] = sequence == nil ? [] : [.queue, .stopSequence]
         if !marked.isEmpty {
             if selectedItems.first?.kind == .image {
                 if marked.count > 1 { items.append(.media(.join)) }
@@ -150,12 +161,17 @@ extension PanelModel {
             items += [.copy, .preview]
         } else if let clip = selected {
             items.append(.copy)
+            if clip.kind == .text || clip.kind == .link {
+                items += [.split, .exportFile]
+            }
+            if clip.kind == .image { items.append(.exportFile) }
+            if clip.kind == .snippet { items.append(.duplicateSnippet) }
             if clip.kind == .link { items.append(.cleanLink) }
             if clip.editable { items += [.edit, .mark, .plain] }
             if clip.kind == .image {
                 items += [.ocr, .media(.scan), .mark, .media(.png), .media(.jpeg), .media(.shrink)]
             }
-            if clip.kind == .file { items += [.finder, .path] }
+            if clip.kind == .file { items += [.finder, .path, .filenames] }
             if insight != nil { items.append(.convert) }
             if clip.editable && clip.kind != .snippet { items.append(.saveSnippet) }
             if clip.kind != .snippet { items.append(.tags) }
@@ -183,6 +199,7 @@ extension PanelModel {
         mediaToken = UUID()
         imageOutput = nil
         snippetDraft = Snippet()
+        toolSourceID = nil
         tagID = nil
         tagText = ""
         recognition?.cancel()
@@ -200,7 +217,7 @@ extension PanelModel {
             // 快捷键也走同一份限制，避免绕过右键菜单把正文带入编辑器或常用片段。
             switch command {
             case .copy, .preview, .remove, .pin, .settings, .resetSize, .newSnippet,
-                .startSequence, .stopSequence, .clearMarks, .merge:
+                .startSequence, .stopSequence, .queue, .clearMarks, .merge:
                 break
             default: return
             }
@@ -212,6 +229,8 @@ extension PanelModel {
         case .exportSnippets: exchangeSnippets(importing: false)
         case .startSequence: startSequence()
         case .stopSequence: stopSequence()
+        case .queue:
+            if sequence != nil { page = .queue }
         case .clearMarks: marked.removeAll()
         case .pin:
             pinned.toggle()
@@ -225,6 +244,19 @@ extension PanelModel {
         default:
             guard let clip = selected else { return }
             switch command {
+            case .split, .exportFile:
+                guard !clip.isTemporary, clip.kind != .snippet, clip.kind != .file else { return }
+                notice = ""
+                toolSourceID = clip.id
+                page = command == .split ? .split : .exportFile
+            case .filenames:
+                guard clip.kind == .file else { return }
+                onUse?(.plain(clip.files.map(\.lastPathComponent).joined(separator: "\n")), false)
+            case .duplicateSnippet:
+                beginSnippet(clip)
+                snippetDraft.id = UUID()
+                snippetDraft.name = String(snippetDraft.name.prefix(95)) + " 副本"
+                snippetDraft.slot = nil
             case .cleanLink:
                 guard clip.kind == .link, let clean = LinkCleaner.clean(clip.text) else {
                     flash("没有可安全移除的跟踪参数")

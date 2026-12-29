@@ -181,7 +181,9 @@ struct Clip: Identifiable, Codable {
         return Clip(kind: .text, text: text)
     }
 
-    static func read(from board: NSPasteboard, app: NSRunningApplication?) -> Clip? {
+    static func read(
+        from board: NSPasteboard, app: NSRunningApplication?, imageLimit: Int = 16 * 1024 * 1024
+    ) -> Clip? {
         let items = board.pasteboardItems ?? []
         guard !shouldIgnore(items) else { return nil }
         let name = app?.localizedName ?? "未知应用"
@@ -193,7 +195,7 @@ struct Clip: Identifiable, Codable {
         if let type = board.availableType(from: [.png, .tiff]),
             let data = board.data(forType: type)
         {
-            guard data.count <= 16 * 1024 * 1024 else { return nil }
+            guard data.count <= imageLimit else { return nil }
             let clip = Clip(
                 kind: .image,
                 text: type == .png ? "剪贴板图片.png" : "剪贴板图片.tiff",
@@ -243,7 +245,10 @@ struct RecentDeletion {
 }
 
 struct History {
-    static let byteLimit = 48 * 1024 * 1024
+    static let capacities = [48, 96, 192, 384]
+    var capacityMiB: Int
+    var byteLimit: Int { capacityMiB * 1024 * 1024 }
+    var imageLimit: Int { min(64, capacityMiB / 3) * 1024 * 1024 }
     private(set) var entries: [Clip] = []
     var limit: Int
     private(set) var byteCount = 0
@@ -261,7 +266,10 @@ struct History {
         searchBytes = entries.reduce(0) { $0 + $1.searchBytes }
     }
 
-    init(limit: Int = 500) { self.limit = limit }
+    init(limit: Int = 500, capacityMiB: Int = 48) {
+        self.limit = limit
+        self.capacityMiB = Self.capacities.contains(capacityMiB) ? capacityMiB : 48
+    }
 
     mutating func add(_ item: Clip) {
         var newest = item
@@ -277,14 +285,18 @@ struct History {
         }
         entries.insert(newest, at: 0)
         account(newest, adding: true)
-        trim()
+        trim(keepingNewest: newest.size <= byteLimit)
     }
 
-    mutating func trim() {
+    mutating func trim(keepingNewest: Bool = false) {
         // 同时限制条数和原始数据量，避免连续复制截图导致内存无限增长。
         // 维护增量计数，避免每次复制都重新遍历全部历史。
-        while entries.count > max(0, limit) || byteCount > Self.byteLimit {
-            let index = entries.lastIndex(where: { !$0.favorite }) ?? (entries.count - 1)
+        while entries.count > max(0, limit) || byteCount > byteLimit {
+            // 超字节预算时先换出旧图片，避免一张截图挤掉数百条小文本。单纯超条数仍按时间淘汰。
+            let oldImage = byteCount > byteLimit
+                ? entries.dropFirst(keepingNewest ? 1 : 0).lastIndex(where: { $0.kind == .image && !$0.favorite })
+                : nil
+            let index = oldImage ?? entries.lastIndex(where: { !$0.favorite }) ?? (entries.count - 1)
             discard(at: index)
         }
     }
@@ -310,7 +322,7 @@ struct History {
     mutating func restore(_ deletion: RecentDeletion) -> Bool {
         let clip = deletion.clip
         // 不挤掉删除后新复制的内容，也不覆盖重新复制的同一条记录。
-        guard entries.count < limit, byteCount + clip.size <= Self.byteLimit,
+        guard entries.count < limit, byteCount + clip.size <= byteLimit,
             !entries.contains(where: {
                 $0.id == clip.id || ($0.kind == clip.kind && $0.text == clip.text && $0.data == clip.data)
             })

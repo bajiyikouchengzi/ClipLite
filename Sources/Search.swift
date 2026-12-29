@@ -6,13 +6,19 @@ final class ClipSearch {
         let initials: String
         let tokens: [Substring]
         let cost: Int
+        let revision: UUID?
 
         static func input(_ clip: Clip) -> String {
             let content = clip.kind == .file ? clip.title : clip.text
-            return "\(clip.source) \(clip.snippetTitle ?? "") \(content.prefix(1024))".lowercased()
+            var input = "\(clip.source) \(clip.snippetTitle ?? "") \(content.prefix(1024))"
+            // 仅在需要拼音匹配时转写，限制长截图识别结果与标签的额外开销。
+            if let recognized = clip.recognized { input += " " + recognized.prefix(512) }
+            if let tags = clip.tags { input += " " + tags.joined(separator: " ").prefix(256) }
+            return input.lowercased()
         }
 
-        init(input: String, latin: String?) {
+        init(input: String, latin: String?, revision: UUID?) {
+            self.revision = revision
             let words = input.split { !$0.isLetter && !$0.isNumber }
             tokens = words.filter { (3...64).contains($0.utf8.count) && $0.utf8.allSatisfy { $0 < 128 } }
             let base = input.utf8.count + tokens.count * MemoryLayout<Substring>.stride
@@ -121,11 +127,15 @@ final class ClipSearch {
         let input = Index.input(clip)
         let scalars = input.unicodeScalars
         guard scalars.contains(where: { $0.properties.isIdeographic }) else {
-            return Index(input: input, latin: nil)
+            return Index(input: input, latin: nil, revision: clip.revision)
         }
         // 长文本或密集混排使用整段转换，避免为大量短碎片反复初始化转换器。
         if input.utf8.count > 320 {
-            return Index(input: input, latin: input.applyingTransform(.mandarinToLatin, reverse: false))
+            return Index(
+                input: input,
+                latin: input.applyingTransform(.mandarinToLatin, reverse: false),
+                revision: clip.revision
+            )
         }
         var latin = ""
         var cursor = scalars.startIndex
@@ -149,7 +159,7 @@ final class ClipSearch {
                 latin += separated
             }
         }
-        return Index(input: input, latin: latin)
+        return Index(input: input, latin: latin, revision: clip.revision)
     }
 
     private func rank(_ clips: [Clip], query: String, cancelled: () -> Bool) -> [Clip] {
@@ -184,7 +194,15 @@ final class ClipSearch {
                     continue
                 }
                 guard fuzzy else { continue nextClip }
-                if index == nil { index = cache[clip.id] }
+                if index == nil, let cached = cache[clip.id] {
+                    // OCR 或标签修改后 ID 不变，必须按修订号淘汰旧索引。
+                    if cached.revision == clip.revision {
+                        index = cached
+                    } else {
+                        cacheCost -= cached.cost
+                        cache.removeValue(forKey: clip.id)
+                    }
+                }
                 if index == nil {
                     let built = makeIndex(clip, phrases: &phrases)
                     index = built

@@ -29,6 +29,7 @@ enum Smoke {
         }
         try checkAccessibilityGuide()
         try checkWorkflows()
+        try checkEfficiency(png)
         try checkWindowSize()
         try checkStability()
         try checkHistory(png)

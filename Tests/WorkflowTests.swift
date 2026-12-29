@@ -220,6 +220,20 @@ extension Smoke {
             window.contentView = settings
             try render(tab == "存储" ? "storage.png" : "privacy.png")
         }
+        window.contentView = host
+        let row = Clip.plain("林晓\t产品设计\t上海\tlin@example.org")
+        model.add(row, keepSelection: false)
+        model.annotate(row.id, tags: ["工作"])
+        model.showingFilters = true
+        model.filters.period = .today
+        try render("filters.png")
+        model.toggleFilters()
+        model.run(.split)
+        try render("split.png")
+        model.closeTools()
+        model.run(.exportFile)
+        try render("export-file.png")
+        model.closeTools()
         model.add(.plain("验证码：123456"), keepSelection: false)
         model.expanded = true
         window.setContentSize(NSSize(width: Layout.width + Layout.preview, height: Layout.height))

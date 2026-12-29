@@ -24,23 +24,31 @@ ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline
 
 ## Small footprint, fast search
 
-The universal DMG is **4.27 MB**. With 500 short text entries, median time to results for “窗口” (window) fell from 47.3 ms to **12.1 ms**, a **74%** reduction.
+The universal DMG is **4.52 MB**. Splitting a spreadsheet row into 100 tab-separated fields and building a paste queue took a median of **0.38 ms**. After running OCR on a screenshot, you can find it again using Pinyin initials.
 
 | Median search time | 500 entries | 2,000 entries |
 | --- | ---: | ---: |
-| Chinese text: 窗口 | **12.1 ms** | 24.4 ms |
-| Pinyin: `jiantie` (already indexed) | **12.9 ms** | 26.4 ms |
-| First Pinyin search: `jtb` (includes indexing) | 66.0 ms | 114.1 ms |
+| Chinese text: 窗口 | **14.6 ms** | 24.4 ms |
+| Pinyin: `jiantie` (already indexed) | **17.0 ms** | 26.5 ms |
 
-> ClipLite 1.2.0 · Apple M4 · 32 GB · macOS 27.2. In isolated tests, the app averaged **0.03% CPU** at idle with an empty history. Memory footprint was **39.4 MiB** after searching 500 synthetic entries and hiding the panel. Timings include input delay but exclude rendering. Results vary with content and system load. [Full benchmark report (中文)](docs/performance-1.2.0.md)
+> ClipLite 1.3.0 · Apple M4 · 32 GB · macOS 27.2. In isolated tests, the app averaged **0.03% CPU** at idle with an empty history. Memory footprint was about **40 MiB** after searching 500 short entries and hiding the panel. Search includes input delay but not rendering. Queue timing excludes pasting into other apps. [Full benchmark report (中文)](docs/performance-1.3.0.md)
 
 ## Download and update
 
-[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.2.0/ClipLite-1.2.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.2.0) · macOS 14+, Apple Silicon and Intel.
+[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.3.0/ClipLite-1.3.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.3.0) · macOS 14+, Apple Silicon and Intel.
 
 Drag ClipLite into Applications, eject the disk image and open the installed app. This release is ad hoc signed, **not Developer ID signed or notarized**. For an unidentified-developer alert, first verify the source and checksum. If you trust the file, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **Privacy & Security → Open Anyway**. Managed Macs may restrict this. Do not proceed if the checksum differs or macOS reports damage or malware.
 
 Choose **检查更新…** (Check for Updates) in the menu bar or settings. [Sparkle](https://sparkle-project.org/) checks GitHub on request and verifies the signed feed and archive before installation. No clipboard content is sent. Save drafts and any in-memory history you need before restarting. Older builds without the updater require a one-time manual installation.
+
+## What’s new in 1.3.0
+
+- Split a spreadsheet row into a visual queue, reorder items, then press **⌃ ⌥ V** to paste one field at a time.
+- Press **⌘ F** to filter by date, app, tag and favorites. Search recognized image text and tags with Pinyin initials.
+- Use **⌘ K** to turn text or images into files, copy filenames or duplicate snippets. Preview template variables before saving.
+- Raise the default **48 MiB** history budget to **96, 192 or 384 MiB**. When the byte budget is exceeded, older non-favorite images are evicted first. [Benchmarks (中文)](docs/performance-1.3.0.md)
+
+[Changelog (中文)](CHANGELOG.md) · [User guide (中文)](docs/guide.md)
 
 ## What’s new in 1.2.0
 
@@ -60,7 +68,7 @@ Use macOS 14 or later with Xcode or its Command Line Tools (`xcode-select --inst
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.2.0/ClipLite.app
+open build/1.3.0/ClipLite.app
 ```
 
 Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional and requires macOS Accessibility permission.
@@ -72,7 +80,7 @@ Copy two different pieces of text a second apart. Press **⌥ V**, select the ol
 - **Transform:** press **⌘ K** on an image to extract text or scan a QR code. On text, format JSON, remove duplicate lines or generate a QR code.
 - **Sequential paste:** mark text or links with **⌘ J**, start the queue with **⌘ ⇧ J**, then press **⌃ ⌥ V** once per entry.
 - **Combine:** mark entries with **⌘ J**, then press **Return** to join text or stack images in selection order.
-- **Reuse:** press **⌘ N** to create a snippet. Templates support `{{date}}`, `{{time}}`, `{{uuid}}` and `{{clipboard}}`.
+- **Reuse:** press **⌘ N** to create a snippet. Templates support `{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday}}`, `{{timestamp}}`, `{{uuid}}` and `{{clipboard}}`.
 
 ## Privacy
 

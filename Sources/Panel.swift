@@ -214,6 +214,24 @@ struct HistoryRow: View {
                 Button("识别图片文字") { model.recognize(clip) }
                 Button("加入拼图 / 取消选择") { model.mark(clip) }
             }
+            if !clip.isTemporary && [.text, .link, .image].contains(clip.kind) {
+                Button("生成文件…") {
+                    model.selectedID = clip.id
+                    model.run(.exportFile)
+                }
+                if clip.editable {
+                    Button("拆分并顺序粘贴…") {
+                        model.selectedID = clip.id
+                        model.run(.split)
+                    }
+                }
+            }
+            if clip.kind == .file {
+                Button("复制文件名") {
+                    model.selectedID = clip.id
+                    model.run(.filenames)
+                }
+            }
             if clip.kind == .link && !clip.isTemporary {
                 Button("净化链接") {
                     model.selectedID = clip.id
@@ -598,6 +616,18 @@ struct PanelContent: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                 }
+                if model.category != .snippet {
+                    Button {
+                        model.toggleFilters()
+                    } label: {
+                        Image(systemName: model.showingFilters
+                            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 17))
+                            .foregroundStyle(model.showingFilters ? model.style.tint : Color.primary)
+                    }
+                    .help("筛选时间、来源、标签与收藏  ⌘F")
+                    .accessibilityLabel("显示或清除筛选")
+                }
                 if model.category == .snippet {
                     Button {
                         model.beginSnippet()
@@ -628,6 +658,9 @@ struct PanelContent: View {
             }
             .frame(height: 54)
             .padding(.horizontal, 20)
+            if model.showingFilters && model.category != .snippet {
+                FilterBar(model: model)
+            }
             HStack(spacing: 5) {
                 ForEach(Category.allCases, id: \.self) { item in
                     let active = model.category == item
@@ -695,7 +728,9 @@ struct PanelContent: View {
                 Button(model.undoKeyAvailable ? "撤销 ⌘Z" : "撤销") { model.undoDeletion() }
                     .foregroundStyle(Color.accentColor)
             } else if let queue = model.sequence {
-                Text("顺序粘贴  \(queue.progress)  ·  ⌃⌥ V").monospacedDigit()
+                Button("管理队列  \(queue.progress)  ·  ⌃⌥ V") { model.run(.queue) }
+                    .monospacedDigit()
+                    .foregroundStyle(model.style.tint)
                 Button("结束") { model.stopSequence() }.foregroundStyle(Color.accentColor)
             } else if !model.marked.isEmpty {
                 Button("已选 \(model.marked.count) 条 ×") { model.marked.removeAll() }

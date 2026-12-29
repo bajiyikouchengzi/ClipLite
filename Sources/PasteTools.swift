@@ -1,17 +1,55 @@
 import AppKit
 
 struct PasteSequence {
-    let ids: [UUID]
+    private(set) var ids: [UUID]
+    private(set) var sourceID: UUID?
+    private var parts: [UUID: Clip] = [:]
     private(set) var index = 0
     var current: UUID { ids[index] }
     var progress: String { "\(index + 1)/\(ids.count)" }
 
     init?(_ clips: [Clip]) {
-        guard clips.count >= 2, clips.allSatisfy({ $0.kind == .text || $0.kind == .link }) else {
+        guard clips.count >= 2, clips.allSatisfy({ !$0.isTemporary && ($0.kind == .text || $0.kind == .link) })
+        else {
             return nil
         }
         // 只保存标识，既不复制正文，也不让已删除的内容留在队列中。
         ids = clips.map(\.id)
+    }
+
+    init?(source: Clip, parts: [String]) {
+        guard !source.isTemporary, source.kind == .text || source.kind == .link,
+            (2...200).contains(parts.count)
+        else { return nil }
+        // 拆分结果只跟随当前队列，不插入历史，也不修改原文。重复字段使用独立 ID。
+        sourceID = source.id
+        let clips = parts.map(Clip.plain)
+        ids = clips.map(\.id)
+        self.parts = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+    }
+
+    func part(_ id: UUID) -> Clip? { parts[id] }
+
+    func isValid(in history: History) -> Bool {
+        if let sourceID { return history.entries.contains { $0.id == sourceID && !$0.isTemporary } }
+        let available = Set(history.entries.map(\.id))
+        return ids.allSatisfy(available.contains)
+    }
+
+    mutating func select(_ position: Int) {
+        if ids.indices.contains(position) { index = position }
+    }
+
+    mutating func move(_ position: Int, by delta: Int) {
+        guard ids.indices.contains(position), ids.indices.contains(position + delta) else { return }
+        ids.swapAt(position, position + delta)
+    }
+
+    mutating func remove(_ position: Int) {
+        guard ids.count > 1, ids.indices.contains(position) else { return }
+        let removed = ids.remove(at: position)
+        parts.removeValue(forKey: removed)
+        if position < index || index == ids.count { index -= 1 }
     }
 
     mutating func moveNext() -> Bool {
@@ -41,7 +79,7 @@ extension PanelModel {
         }
     }
 
-    func startSequence() {
+    func startSequence(_ prepared: PasteSequence? = nil) {
         guard !paused else {
             flash("请先恢复记录，再使用顺序粘贴")
             return
@@ -50,7 +88,10 @@ extension PanelModel {
             flash("请先到设置 → 通用中授权辅助功能")
             return
         }
-        guard let queue = PasteSequence(selectedItems), queue.ids.count == marked.count else {
+        guard let queue = prepared ?? PasteSequence(selectedItems),
+            prepared != nil || queue.ids.count == marked.count,
+            queue.isValid(in: history)
+        else {
             flash("请按顺序选择至少两条文本或链接")
             return
         }
@@ -60,6 +101,7 @@ extension PanelModel {
             flash("⌃⌥ V 已被占用，请检查快捷键设置")
             return
         }
+        if page == .split { closeTools() }
         sequence = queue
         marked.removeAll()
         onSequenceChange?()
@@ -67,7 +109,7 @@ extension PanelModel {
 
     func advanceSequence(after id: UUID) {
         guard var queue = sequence, queue.current == id else { return }
-        guard queue.moveNext(), history.entries.contains(where: { $0.id == queue.current }) else {
+        guard queue.moveNext(), queue.isValid(in: history) else {
             stopSequence()
             return
         }
@@ -76,7 +118,11 @@ extension PanelModel {
     }
 
     func checkSequence() {
-        if let queue = sequence, !history.entries.contains(where: { $0.id == queue.current }) {
+        if let id = toolSourceID, !history.entries.contains(where: { $0.id == id }) {
+            closeTools()
+            flash("来源记录已移除")
+        }
+        if let queue = sequence, !queue.isValid(in: history) {
             stopSequence()
         }
     }
@@ -84,6 +130,7 @@ extension PanelModel {
     func stopSequence() {
         guard sequence != nil else { return }
         sequence = nil
+        if page == .queue { closeTools() }
         _ = registerSequence?(false)
         onSequenceChange?()
     }
@@ -121,7 +168,7 @@ extension AppDelegate {
                 button?.toolTip = "ClipLite"
                 return
             }
-            self.panel.orderOut(nil)
+            if self.model.page != .queue { self.panel.orderOut(nil) }
             button?.imagePosition = .imageLeading
             button?.title = " " + queue.progress + "  ⌃⌥V"
             button?.toolTip = "⌃⌥ V 顺序粘贴 · " + queue.progress
@@ -154,8 +201,8 @@ extension AppDelegate {
         let count = board.changeCount
         let clip: Clip
         if sequential {
-            guard let queue = model.sequence,
-                let next = model.history.entries.first(where: { $0.id == queue.current })
+            guard let queue = model.sequence, queue.isValid(in: model.history),
+                let next = queue.part(queue.current) ?? model.history.entries.first(where: { $0.id == queue.current })
             else {
                 model.stopSequence()
                 return
