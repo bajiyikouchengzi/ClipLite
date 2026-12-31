@@ -22,6 +22,10 @@
 
 ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline without an account. The app interface is currently in Simplified Chinese.
 
+## 1.4.1 · History now survives restarts
+
+ClipLite now loads saved history on launch without clearing it first. This fixes both plaintext and encrypted archives. **If you’ve already quit 1.4.0, don’t reopen it.** Back up `~/Library/Application Support/ClipLite/History/` and [install the new version](#download-and-update) directly. The fix does not restore previously deleted records.
+
 ## Small footprint, fast search
 
 With an empty history, ClipLite used **27.3 MiB** of memory (median) and **0.043% CPU** on average. The mixed test included 100,000 short texts, one 50 MiB text, 1,000 1080p PNGs and 1,000 file references.
@@ -40,7 +44,7 @@ Text capture supports up to 50 MiB per entry with paged previews. The list loads
 
 ## Download and update
 
-[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.0/ClipLite-1.4.0-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.0) · macOS 14+, Apple Silicon and Intel.
+[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.1/ClipLite-1.4.1-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.1) · macOS 14+, Apple Silicon and Intel.
 
 Drag ClipLite into Applications, eject the disk image and open the installed app. This release is ad hoc signed, **not Developer ID signed or notarized**. For an unidentified-developer alert, first verify the source and checksum. If you trust the file, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **Privacy & Security → Open Anyway**. Managed Macs may restrict this. Do not proceed if the checksum differs or macOS reports damage or malware.
 
@@ -73,7 +77,7 @@ Use macOS 14 or later with Xcode or its Command Line Tools (`xcode-select --inst
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.4.0/ClipLite.app
+open build/1.4.1/ClipLite.app
 ```
 
 Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional and requires macOS Accessibility permission.

@@ -30,12 +30,16 @@
 
 ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
 
+## 1.4.1 · 修复重启后历史丢失
+
+开启「退出后保留历史」后，重启时会正确读取明文和加密存档。**如果 1.4.0 已退出，请勿重新打开旧版**，先备份历史目录，再直接[覆盖安装](#下载安装)。本次修复不会找回已删除的记录。
+
 ## 1.4.0 · 大容量历史
 
 - 默认仅内存，2,000 条或 96 MiB。单条纯文本支持 50 MiB，长文本按段预览。历史条数最高可选 100 万条，容量最高 8 GiB，先达到的限制生效。
 - 开启「退出后保留历史」后，原图与超过 64 KiB 的文本独立存入 SQLite，列表每次加载 256 条。明文库使用 FTS5 辅助部分字面查询；加密库不建明文索引。
 - 构建 18 实测：新进程从已有明文库恢复 100 万条短文本并生成首批结果约 0.94 秒，不含应用启动或旧库迁移。
-- [1.4.0 压测结果](docs/performance-1.4.0.md) · [升级说明](docs/guide.md#安装与升级)。需要保留历史时，请先在旧版开启「退出后保留历史」，再退出并备份历史目录。
+- [1.4.0 压测结果](docs/performance-1.4.0.md) · [升级说明](docs/guide.md#安装与升级)。旧版仍在运行且需要保留历史时，请先开启「退出后保留历史」，再退出并备份历史目录。
 
 ## 轻量常驻，快速搜索
 
@@ -51,7 +55,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 ## 下载安装
 
-**[下载 ClipLite 1.4.0 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.0/ClipLite-1.4.0-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.0) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.4.1 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.1/ClipLite-1.4.1-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.1) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -97,7 +101,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.4.0/ClipLite.app
+open build/1.4.1/ClipLite.app
 ```
 
 启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。

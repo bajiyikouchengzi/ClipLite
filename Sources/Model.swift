@@ -263,7 +263,10 @@ final class PanelModel: ObservableObject {
     var onUse: ((Clip, Bool) -> Void)?
     var register: ((Shortcut) -> Bool)?
 
-    init(defaults: UserDefaults? = .standard, archive: Archive? = nil) {
+    init(
+        defaults: UserDefaults? = .standard, archive: Archive? = nil,
+        snippetFile: URL? = URL.applicationSupportDirectory.appending(path: "ClipLite/Snippets.json")
+    ) {
         self.defaults = defaults
         self.archive = archive ?? Archive()
         canPersist = defaults != nil || archive != nil
@@ -276,7 +279,7 @@ final class PanelModel: ObservableObject {
         {
             defaults.set(true, forKey: "welcomeSeen")
         }
-        snippetFile = URL.applicationSupportDirectory.appending(path: "ClipLite/Snippets.json")
+        self.snippetFile = snippetFile
         if let snippetFile, FileManager.default.fileExists(atPath: snippetFile.path) {
             do {
                 snippets = try Snippet.decode(Data(contentsOf: snippetFile))
@@ -315,7 +318,8 @@ final class PanelModel: ObservableObject {
                 cancelResume()
             }
         }
-        persistent = defaults.bool(forKey: "persistent")
+        // 启动时只还原开关；触发 didSet 会在 load() 前用空历史删除存档。
+        _persistent = Published(initialValue: defaults.bool(forKey: "persistent"))
         autoPaste = defaults.bool(forKey: "autoPaste")
         if let bytes = defaults.data(forKey: "shortcut"),
             let saved = try? JSONDecoder().decode(Shortcut.self, from: bytes)

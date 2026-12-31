@@ -3,6 +3,41 @@ import CryptoKit
 import SQLite3
 
 extension Smoke {
+    static func checkHistoryRestart() throws {
+        for encrypted in [false, true] {
+            let suite = "ClipLite.Restart." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            let key = SymmetricKey(size: .bits256)
+            func launch() -> PanelModel {
+                let archive = Archive(folder: folder, keyProvider: { _ in key })
+                return PanelModel(defaults: defaults, archive: archive, snippetFile: nil)
+            }
+
+            // 首次开启需保存当前历史；重启还原同一个开关时则必须先读存档。
+            let first = launch()
+            let clip = Clip.plain("跨启动保留的历史")
+            first.add(clip, keepSelection: false)
+            first.encryptHistory = encrypted
+            first.persistent = true
+            first.finish()
+
+            let second = launch()
+            precondition(second.persistent && second.encryptHistory == encrypted)
+            precondition(second.results.map(\.id) == [clip.id] && second.selected?.text == clip.text)
+            second.finish()
+
+            let disk = Archive(folder: folder, keyProvider: { _ in key })
+            let restored = try disk.load()
+            precondition(disk.encrypted == encrypted && restored.entries.map(\.id) == [clip.id])
+        }
+        print("重启：明文和加密历史在恢复偏好后均可读，存档仍保留")
+    }
+
     static func checkStorage(_ png: Data) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

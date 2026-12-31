@@ -37,7 +37,7 @@ git switch -c fix/category-navigation
 - [Upgrade.swift](Tests/Upgrade.swift)：旧存档迁移、加密、片段、筛选与转换。
 - [Stability.swift](Tests/Stability.swift)：历史容量、搜索取消、连续写入和滚动交互。
 
-更新界面时可从 `build/1.4.0/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
+更新界面时可从 `build/1.4.1/` 挑选测试生成的截图更新 `docs/images/`。检查深色与浅色、空列表、中文输入法和键盘操作。不要把真实桌面或历史截图提交到仓库。
 
 ### 大容量回归
 
@@ -63,7 +63,7 @@ swiftc -O Sources/{History,Payload,Archive,Search}.swift Tests/SearchPerformance
 ```sh
 ./build.sh
 ./package.sh
-(cd build/1.3.0 && shasum -a 256 -c SHA256SUMS)
+(cd build/1.4.1 && shasum -a 256 -c SHA256SUMS)
 ```
 
 本机临时签名不等于 Developer ID 签名。另见 [1.0 验收记录](RELEASE-1.0.md)。

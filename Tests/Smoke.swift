@@ -31,6 +31,7 @@ enum Smoke {
         try checkWorkflows()
         try checkEfficiency(png)
         try checkStorage(png)
+        try checkHistoryRestart()
         try checkCompactHistory()
         try checkWindowSize()
         try checkStability()
