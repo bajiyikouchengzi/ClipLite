@@ -23,7 +23,13 @@ final class PanelModel: ObservableObject {
     private var undoTimeout: DispatchWorkItem?
     private(set) var undoKeyAvailable = false
     @Published var welcome = false
-    @Published var accessibilityGranted = false
+    @Published private(set) var pasteTarget: PasteTarget?
+    @Published private(set) var pasteRoute = PasteRoute.denied
+    @Published private(set) var pasteGrant = PasteGrant.none
+    var grantCheck: (Bool) -> PasteGrant = { PastePermission.current.grant(targetAllowed: $0) }
+    var currentPasteTarget: () -> PasteTarget? = { PasteTarget.from(NSWorkspace.shared.frontmostApplication) }
+    var accessCheck: (PasteTarget?) -> PasteRoute = { PastePermission.current.route(for: $0) }
+    var accessibilityGranted: Bool { pasteRoute != .denied }
     var canPaste: Bool { autoPaste && accessibilityGranted }
     var hasWelcomePending: Bool {
         guard let defaults else { return false }
@@ -37,8 +43,24 @@ final class PanelModel: ObservableObject {
     }
 
     func refreshAccess() {
-        let granted = AXIsProcessTrusted()
-        if granted != accessibilityGranted { accessibilityGranted = granted }
+        updateAccess(currentPasteTarget())
+    }
+
+    func updateAccess(_ target: PasteTarget?) {
+        let route = accessCheck(target)
+        if pasteTarget != target { pasteTarget = target }
+        if pasteRoute != route { pasteRoute = route }
+        if settings {
+            let grant = grantCheck(route != .denied)
+            if grant != pasteGrant { pasteGrant = grant }
+        }
+    }
+
+    // 面板显示的状态只供提示；使用前再检查，显式复制不触发权限请求。
+    func wantsPaste(copyOnly: Bool = false) -> Bool {
+        guard autoPaste, !copyOnly else { return false }
+        refreshAccess()
+        return accessibilityGranted
     }
 
     @Published var archiveWarning = ""
@@ -663,7 +685,7 @@ final class PanelModel: ObservableObject {
         if results.contains(where: { $0.id == clip.id }) { selectedID = clip.id }
         marked.removeAll()
         guard let output = resolve(clip) else { return }
-        onUse?(output, canPaste && !copyOnly)
+        onUse?(output, wantsPaste(copyOnly: copyOnly))
     }
 
     static func savedWindowSize(from defaults: UserDefaults) -> NSSize {

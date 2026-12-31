@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 struct PasteSequence {
     private(set) var ids: [UUID]
@@ -85,7 +86,7 @@ extension PanelModel {
             return
         }
         guard accessibilityGranted else {
-            flash("请先到设置 → 通用中授权辅助功能")
+            flash("请先在设置 → 通用中授权粘贴")
             return
         }
         guard let queue = prepared ?? PasteSequence(selectedItems),
@@ -189,11 +190,11 @@ extension AppDelegate {
             let target = NSWorkspace.shared.frontmostApplication,
             target.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
-        model.refreshAccess()
+        model.updateAccess(PasteTarget.from(target))
         guard model.accessibilityGranted else {
             model.stopSequence()
             show(settings: true)
-            model.flash("请先授权辅助功能，剪贴板未更改")
+            model.flash("请先为目标应用授权粘贴，剪贴板未更改")
             return
         }
         // 避免用户快速复制后立即粘贴，覆盖尚未被常规轮询采集的上一条内容。
@@ -223,30 +224,90 @@ extension AppDelegate {
         pastePending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             guard let self else { return }
-            defer { self.pastePending = false }
             guard !self.panel.isKeyWindow, !self.model.paused,
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
-                AXIsProcessTrusted()
-            else { return }
-            self.commitPaste(clip, sequential: sequential, expectedCount: count) {
-                self.postPaste(to: target)
+                self.pasteRoute(to: target) != .denied else {
+                self.pastePending = false
+                return
+            }
+            self.commitPaste(clip, sequential: sequential, expectedCount: count) { done in
+                let written = self.changeCount
+                self.postPaste(to: target, expectedCount: written, valid: {
+                    !self.panel.isKeyWindow && !self.model.paused &&
+                        (sequential ? self.model.sequence?.current == clip.id : self.model.plainActive)
+                }) { sent in
+                    done(sent)
+                    if !sent && self.board.changeCount == written &&
+                        NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier {
+                        self.showPasteFallback()
+                    }
+                }
             }
         }
     }
 
-    func commitPaste(_ clip: Clip, sequential: Bool, expectedCount: Int, send: () -> Bool) {
+    func commitPaste(
+        _ clip: Clip, sequential: Bool, expectedCount: Int, send: (@escaping (Bool) -> Void) -> Void
+    ) {
         guard board.changeCount == expectedCount,
             sequential ? model.sequence?.current == clip.id : model.plainActive,
             clip.put(on: board)
-        else { return }
+        else {
+            pastePending = false
+            return
+        }
         changeCount = board.changeCount
-        guard send() else { return }
-        if sequential { model.advanceSequence(after: clip.id) }
+        send { [weak self] sent in
+            self?.pastePending = false
+            if sent && sequential { self?.model.advanceSequence(after: clip.id) }
+        }
     }
 
-    func postPaste(to target: NSRunningApplication) -> Bool {
-        guard !target.isTerminated, AXIsProcessTrusted(),
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
+    private func pasteRoute(to target: NSRunningApplication) -> PasteRoute {
+        guard !target.isTerminated, target.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+        else { return .denied }
+        return model.accessCheck(PasteTarget.from(target))
+    }
+
+    func postPaste(
+        to target: NSRunningApplication, expectedCount: Int,
+        valid: @escaping () -> Bool, completion: @escaping (Bool) -> Void
+    ) {
+        guard valid(), board.changeCount == expectedCount else { return completion(false) }
+        switch pasteRoute(to: target) {
+        case .denied: completion(false)
+        case .keyboard: completion(sendCommandV(to: target))
+        case .menu:
+            // 只在实际粘贴时后台查找菜单。准备期间切换窗口、撤销授权或改写剪贴板均取消。
+            let pid = target.processIdentifier
+            DispatchQueue.global(qos: .userInitiated).async {
+                let item = PasteMenu.find(pid: pid)
+                DispatchQueue.main.async {
+                    guard let item, valid(), self.board.changeCount == expectedCount,
+                        self.pasteRoute(to: target) == .menu else { return completion(false) }
+                    // 不重试未确认的点击，避免粘贴两次。
+                    completion(PasteMenu.press(item, pid: pid))
+                }
+            }
+        }
+    }
+
+    func showPasteFallback() {
+        let hint = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 290, height: 44),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        hint.level = .floating
+        hint.ignoresMouseEvents = true
+        hint.isReleasedWhenClosed = false
+        hint.contentView = NSHostingView(rootView: Text("已复制，请在目标应用按 ⌘V 粘贴").padding())
+        hint.center()
+        hint.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { hint.close() }
+    }
+
+    private func sendCommandV(to target: NSRunningApplication) -> Bool {
+        guard
             let source = CGEventSource(stateID: .combinedSessionState),
             let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)

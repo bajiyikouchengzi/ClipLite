@@ -185,24 +185,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func showAccessGuide() {
         model.refreshAccess()
-        guard !model.accessibilityGranted else {
-            model.flash("已开启辅助功能")
-            return
-        }
-        let link = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        guard let url = URL(string: link), NSWorkspace.shared.open(url) else {
-            model.flash("请打开系统设置 → 隐私与安全性 → 辅助功能")
+        let permission = PastePermission.current
+        // 系统设置成为前台后仍需检查最初的目标，而不是系统设置本身。
+        let target = model.pasteTarget
+        guard PastePermission.openSettings() else {
+            model.flash("请在系统设置中打开「\(permission.pane)」")
             return
         }
         let fallback = panel.screen
         model.recording = false
         panel.orderOut(nil)
         accessGuide?.close()
-        let guide = AccessibilityGuide()
+        let guide = AccessibilityGuide(permission: permission, target: target, grantCheck: model.grantCheck) { [weak model] in
+            guard let model else { return false }
+            return model.accessCheck(target) != .denied
+        }
         accessGuide = guide
         guide.onDismiss = { [weak self] in
             self?.accessGuide = nil
-            self?.model.refreshAccess()
+            self?.model.updateAccess(target)
         }
 
         // 等系统设置完成切换；用户已返回 ClipLite 时不再弹出。
@@ -289,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             changeCount = board.changeCount
         }
         lastSource = source?.bundleIdentifier
+        if panel.isVisible && model.pinned { model.updateAccess(PasteTarget.from(source)) }
     }
 
     func poll() {
@@ -345,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         accessGuide?.close()
         model.welcome = !settings && model.hasWelcomePending
         previousApp = NSWorkspace.shared.frontmostApplication
+        model.updateAccess(PasteTarget.from(previousApp))
         anchorWindow()
         if model.page != nil { model.closeTools() }
         model.cleanup()
@@ -420,17 +423,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
-        model.refreshAccess()
-        guard model.accessibilityGranted else {
-            model.flash("已复制，自动粘贴需在设置中授权辅助功能")
-            return
-        }
         let front = NSWorkspace.shared.frontmostApplication
         guard let target = model.pinned ? front : previousApp,
             target.processIdentifier == front?.processIdentifier,
             target.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else {
             model.flash("已复制，请切回目标应用按 ⌘V")
+            return
+        }
+        model.updateAccess(PasteTarget.from(target))
+        guard model.accessibilityGranted else {
+            model.flash("已复制，请按 ⌘V 或在设置中授权目标应用")
             return
         }
         pastePending = true
@@ -442,21 +445,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let count = changeCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self else { return }
-            self.returningFromPaste = false
-            self.pastePending = false
-            guard !self.panel.isKeyWindow, self.panel.isVisible == pinned,
-                self.board.changeCount == count,
-                self.postPaste(to: target)
-            else { return }
-            if pinned {
+            self.postPaste(to: target, expectedCount: count, valid: {
+                !self.panel.isKeyWindow && self.panel.isVisible == pinned
+            }) { [self] sent in
+                self.returningFromPaste = false
+                self.pastePending = false
+                guard sent else {
+                    if self.board.changeCount == count && !self.panel.isKeyWindow &&
+                        NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier {
+                        self.model.flash("已复制，目标应用未能自动粘贴，请按 ⌘V")
+                        if !pinned { self.showPasteFallback() }
+                    }
+                    return
+                }
+                guard pinned else { return }
                 // 等待目标应用消费粘贴事件；期间若用户切换应用，不再抢回焦点。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                     guard let self, self.model.pinned, self.panel.isVisible,
                         !self.returningFromPaste, self.board.changeCount == count,
                         NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
-                    else {
-                        return
-                    }
+                    else { return }
                     self.panel.makeKey()
                 }
             }

@@ -22,6 +22,10 @@
 
 ClipLite uses SwiftUI and AppKit. Clipboard history, search and OCR work offline without an account. The app interface is currently in Simplified Chinese.
 
+## 1.4.4 · Automatic paste on macOS 27
+
+Settings now show both the scope of your permission and whether ClipLite can paste into the current app. On macOS 27.3 or later you can grant access to just the apps you use. If no prompt appears, go to **Privacy & Security → System & App Protection Override** and choose **+ → Recently Requested → ClipLite**.
+
 ## 1.4.1 · History now survives restarts
 
 ClipLite now loads saved history on launch without clearing it first. This fixes both plaintext and encrypted archives. **If you’ve already quit 1.4.0, don’t reopen it.** Back up `~/Library/Application Support/ClipLite/History/` and [install the new version](#download-and-update) directly. The fix does not restore previously deleted records.
@@ -44,7 +48,7 @@ Text capture supports up to 50 MiB per entry with paged previews. The list loads
 
 ## Download and update
 
-[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.1/ClipLite-1.4.1-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.1) · macOS 14+, Apple Silicon and Intel.
+[Download the universal DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.4/ClipLite-1.4.4-universal.dmg) · [ZIP and SHA-256 checksums](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.4) · macOS 14+, Apple Silicon and Intel.
 
 Drag ClipLite into Applications, eject the disk image and open the installed app. This release is ad hoc signed, **not Developer ID signed or notarized**. For an unidentified-developer alert, first verify the source and checksum. If you trust the file, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **Privacy & Security → Open Anyway**. Managed Macs may restrict this. Do not proceed if the checksum differs or macOS reports damage or malware.
 
@@ -77,10 +81,10 @@ Use macOS 14 or later with Xcode or its Command Line Tools (`xcode-select --inst
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.4.1/ClipLite.app
+open build/1.4.4/ClipLite.app
 ```
 
-Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional and requires macOS Accessibility permission.
+Copy two different pieces of text a second apart. Press **⌥ V**, select the older one with **↓**, then press **Return**. Paste it with **⌘ V**. To change the hotkey, open settings with **⌘ ,**. Automatic paste is optional. On macOS 27.3 or later, add ClipLite under **Privacy & Security → System & App Protection Override** and allow the specific destination apps you use. Earlier systems use Device Control and Data Access (27.0–27.2) or Accessibility (14–26).
 
 ## Try it
 

@@ -32,16 +32,17 @@ extension Smoke {
         defer { board.releaseGlobally() }
         let app = AppDelegate(model: model, board: board)
         model.add(source, keepSelection: false)
-        model.accessibilityGranted = true
+        model.accessCheck = { _ in .keyboard }
+        model.updateAccess(nil)
         model.registerSequence = { _ in true }
         model.run(.split)
         precondition(model.page == .split && model.toolSourceID == source.id)
         model.startSequence(queue)
         precondition(model.sequence?.progress == "2/3" && model.page == nil)
         let first = queue.part(queue.current)!
-        app.commitPaste(first, sequential: true, expectedCount: board.changeCount) { true }
+        app.commitPaste(first, sequential: true, expectedCount: board.changeCount) { $0(true) }
         precondition(board.string(forType: .string) == "甲" && model.sequence?.progress == "3/3")
-        app.commitPaste(first, sequential: true, expectedCount: board.changeCount) { fatalError("过期步骤") }
+        app.commitPaste(first, sequential: true, expectedCount: board.changeCount) { _ in fatalError("过期步骤") }
         model.run(.queue)
         precondition(model.page == .queue && model.history.entries.count == 1)
         model.remove(source)

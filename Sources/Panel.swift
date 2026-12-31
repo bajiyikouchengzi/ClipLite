@@ -741,6 +741,10 @@ struct PanelContent: View {
             } else if !model.marked.isEmpty {
                 Button("已选 \(model.marked.count) 条 ×") { model.marked.removeAll() }
                     .foregroundStyle(Color.accentColor)
+            } else if model.autoPaste && !model.accessibilityGranted && !model.paused {
+                Button("授权粘贴…") { model.onRequestAccess?() }
+                    .foregroundStyle(Color.accentColor)
+                    .help("未授权时回车仅复制。前往「" + PastePermission.current.pane + "」")
             } else {
                 Text(model.paused ? "已暂停" : "\(model.resultCount) 条" + (model.category == .snippet ? "片段" : "记录"))
                     .foregroundStyle(model.paused ? Color.orange : .secondary)

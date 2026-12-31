@@ -4,19 +4,30 @@ import SwiftUI
 // 独立的非激活面板：切到系统设置后仍可拖动图标，不抢占系统的授权对话框。
 final class AccessibilityGuide: NSPanel {
     private let trusted: () -> Bool
+    private let grantCheck: (Bool) -> PasteGrant
+    private(set) var grant = PasteGrant.none
     private var timer: Timer?
     private var deadline: Date = .distantPast
     private(set) var granted = false
     var onDismiss: (() -> Void)?
 
-    init(appURL: URL = Bundle.main.bundleURL, trusted: @escaping () -> Bool = AXIsProcessTrusted) {
+    init(
+        appURL: URL = Bundle.main.bundleURL, permission: PastePermission = .current,
+        target: PasteTarget? = nil,
+        grantCheck: @escaping (Bool) -> PasteGrant = { PastePermission.current.grant(targetAllowed: $0) },
+        requestAccess: @escaping (PasteRequest) -> Void = { _ = PastePermission.allowed($0, prompt: true) },
+        openSettings: @escaping () -> Bool = PastePermission.openSettings,
+        trusted: @escaping () -> Bool
+    ) {
         self.trusted = trusted
+        self.grantCheck = grantCheck
+        let size = permission == .perApp ? NSSize(width: 380, height: 460) : NSSize(width: 292, height: 222)
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 272, height: 222),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
-        title = "ClipLite · 辅助功能"
+        title = "ClipLite · " + permission.pane
         level = .floating
         isFloatingPanel = true
         hidesOnDeactivate = false
@@ -27,8 +38,10 @@ final class AccessibilityGuide: NSPanel {
         hasShadow = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let card = GuideCard(appURL: appURL, icon: NSWorkspace.shared.icon(forFile: appURL.path)) {
-            [weak self] in
+        let card = GuideCard(
+            appURL: appURL, icon: NSWorkspace.shared.icon(forFile: appURL.path),
+            permission: permission, target: target, requestAccess: requestAccess, openSettings: openSettings
+        ) { [weak self] in
             self?.close()
         }
         let host = NSHostingView(rootView: card)
@@ -55,13 +68,24 @@ final class AccessibilityGuide: NSPanel {
             close()
             return
         }
-        // 拖放只负责把应用加入列表；以系统实际返回的授权状态为准。
-        guard trusted() else { return }
+        guard let host = contentView as? NSHostingView<GuideCard> else { return }
+        let allowed = trusted()
+        if host.rootView.permission == .perApp {
+            // 已授权也可管理范围；不因当前 App 可用就关闭引导或显示全部授权。
+            let level = grantCheck(allowed)
+            guard level != grant || allowed != granted else { return }
+            grant = level
+            granted = allowed
+            var card = host.rootView
+            card.grant = level
+            card.granted = allowed
+            host.rootView = card
+            return
+        }
+        guard allowed else { return }
         granted = true
         timer?.invalidate()
-        if let host = contentView as? NSHostingView<GuideCard> {
-            host.rootView.granted = true
-        }
+        host.rootView.granted = true
         timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
             self?.close()
         }
@@ -116,16 +140,27 @@ private struct GuideCard: View {
     let appURL: URL
     let icon: NSImage
     var granted = false
+    var grant = PasteGrant.none
+    let permission: PastePermission
+    let target: PasteTarget?
+    let requestAccess: (PasteRequest) -> Void
+    let openSettings: () -> Bool
     let dismiss: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     @State private var manual = false
+    @State private var choice = PasteChoice.selectedApps
+    @State private var requested: PasteRequest?
+    @State private var settingsUnavailable = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("开启自动粘贴").font(.headline)
+                if permission == .perApp {
+                    Image(nsImage: icon).resizable().frame(width: 32, height: 32)
+                }
+                Text(permission == .perApp ? "自动粘贴授权" : "开启自动粘贴").font(.headline)
                 Spacer()
                 Button(action: dismiss) {
                     Image(systemName: "xmark.circle.fill")
@@ -139,36 +174,51 @@ private struct GuideCard: View {
             .padding(.trailing, 12)
             .padding(.top, 11)
 
-            AppDragIcon(appURL: appURL, icon: icon)
-                .frame(width: 76, height: 76)
-                .scaleEffect(hovering && !reduceMotion ? 1.07 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
-                .onHover { hovering = $0 }
-                .allowsHitTesting(!granted)
-                .padding(.vertical, 6)
-
-            VStack(spacing: 5) {
-                if granted {
-                    Text("已开启辅助功能")
-                    Text("现在可以按回车直接粘贴").foregroundStyle(.secondary)
-                } else if manual {
-                    Text("点列表下方的「＋」添加 ClipLite")
-                    Button("在访达中显示 ClipLite.app") {
-                        NSWorkspace.shared.activateFileViewerSelecting([appURL])
+            if permission == .perApp {
+                scopePicker
+                    .onChange(of: grant, initial: true) { previous, current in
+                        if current == .all || previous == .all {
+                            choice = current == .all ? .allApps : .selectedApps
+                        }
+                        requested = nil
                     }
-                    .buttonStyle(.link)
-                } else {
-                    Text("将图标拖到「辅助功能」列表")
-                    Text("然后打开 ClipLite 旁的开关").foregroundStyle(.secondary)
-                }
-            }
-            .font(.system(size: 13))
-            .frame(height: 42)
-            .padding(.bottom, 16)
+            } else {
+                AppDragIcon(appURL: appURL, icon: icon, pane: permission.pane)
+                    .frame(width: 76, height: 76)
+                    .scaleEffect(hovering && !reduceMotion ? 1.07 : 1)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+                    .onHover { hovering = $0 }
+                    .allowsHitTesting(!granted)
+                    .padding(.vertical, 6)
 
+                VStack(spacing: 5) {
+                    if granted {
+                        Text("已开启" + permission.pane)
+                        Text("已允许使用自动粘贴").foregroundStyle(.secondary)
+                    } else if manual {
+                        Text("点列表下方的「＋」添加 ClipLite")
+                        Button("在访达中显示 ClipLite.app") {
+                            NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                        }
+                        .buttonStyle(.link)
+                    } else {
+                        Text("将图标拖到「" + permission.pane + "」列表")
+                        Text("然后打开 ClipLite 旁的开关").foregroundStyle(.secondary)
+                    }
+                }
+                .font(.system(size: 13))
+                .frame(height: 42)
+                .padding(.bottom, 16)
+            }
+            Spacer(minLength: 0)
             Divider()
             HStack(spacing: 7) {
-                if granted {
+                if permission == .perApp {
+                    Circle().fill(grant == .none ? Color.orange : Color.green).frame(width: 7, height: 7)
+                    Text(grant.rawValue)
+                    Spacer()
+                    requestButton
+                } else if granted {
                     Label("授权成功", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
                     Circle().fill(.orange).frame(width: 6, height: 6)
@@ -179,7 +229,7 @@ private struct GuideCard: View {
                 }
             }
             .font(.system(size: 12))
-            .frame(height: 40)
+            .frame(height: permission == .perApp ? 52 : 40)
             .padding(.horizontal, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -205,18 +255,147 @@ private struct GuideCard: View {
                 .allowsHitTesting(false)
         }
     }
+
+    private var pending: Bool {
+        guard let requested else { return false }
+        return requested == choice.request(target: target, targetAllowed: granted, grant: grant)
+    }
+
+    private var scopePicker: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            option(.selectedApps, title: "控制指定 App", systemImage: "macwindow",
+                   detail: "只控制你选的应用，可在系统设置中添加多个。")
+            option(.allApps, title: "控制整台 Mac 和所有 App", systemImage: "desktopcomputer",
+                   detail: "可控制所有应用并访问所有数据，请谨慎授权。")
+            if let target, choice == .selectedApps {
+                Text("当前应用：" + target.name + (granted ? "（已允许）" : "（未允许）"))
+                    .lineLimit(1).truncationMode(.middle)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Divider()
+            Text("隐私与安全 → " + permission.pane).fontWeight(.semibold)
+            if grant == .all {
+                if choice == .allApps {
+                    Label("已允许控制整台 Mac 和所有 App。", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    Text("要缩小范围，请在系统设置中移除 ClipLite，再重新添加并选择「选取 App」。")
+                }
+                Text("回到目标输入框，呼出 ClipLite，选择记录后按回车测试。")
+                    .foregroundStyle(.secondary)
+            } else if grant == .partial && choice == .selectedApps && granted {
+                Label("当前应用已获授权", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("点「完成」，回到目标输入框，呼出 ClipLite 后按回车测试。")
+                Text("如需添加其他应用，点系统设置中 ClipLite 右侧的「ⓘ」。")
+                    .foregroundStyle(.secondary)
+            } else {
+                if !pending && choice.request(target: target, targetAllowed: granted, grant: grant) != nil {
+                    Text("先点下方的授权请求按钮。若没有弹窗，请按以下步骤操作。")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                instructions
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder private var instructions: some View {
+        step(1, pending ? "没弹窗？点应用列表左下角的「＋」" : "点应用列表左下角的「＋」",
+             "若已有 ClipLite，可直接点它右侧的「ⓘ」管理。")
+        step(2, "在「最近请求」下点「ClipLite」",
+             "没有此项？点「选取 App…」→「应用程序」→ ClipLite。")
+        if choice == .allApps {
+            step(3, "点弹窗左下角的「覆盖系统保护」",
+                 "确认信任后，逐项阅读并确认风险，按提示验证身份。")
+            if pending {
+                Text("左下角状态变为「全部应用授权」才表示授权成功。")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        } else {
+            step(3, "点弹窗右下角的「选取 App」",
+                 "勾选要粘贴到的应用，按系统提示确认。")
+        }
+    }
+
+    private func step(_ number: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Text(String(number))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 20, height: 20)
+                .background(Color.accentColor.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).fontWeight(.medium)
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func option(_ value: PasteChoice, title: String, systemImage: String, detail: String) -> some View {
+        let selected = choice == value
+        return Button { choice = value } label: {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16))
+                    .frame(width: 21)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).fontWeight(.medium)
+                    Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 59)
+            .background(selected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.035),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(
+                selected ? Color.accentColor : Color.primary.opacity(0.1)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var requestButton: some View {
+        if let request = choice.request(target: target, targetAllowed: granted, grant: grant) {
+            if pending {
+                Button(settingsUnavailable ? "请手动打开系统设置" : "返回系统设置") {
+                    settingsUnavailable = !openSettings()
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button(choice == .allApps ? "请求全部应用授权" : "请求当前 App 授权") {
+                    settingsUnavailable = false
+                    requested = request
+                    requestAccess(request)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            Button("完成", action: dismiss).buttonStyle(.bordered)
+        }
+    }
 }
 
 private struct AppDragIcon: NSViewRepresentable {
     let appURL: URL
     let icon: NSImage
+    let pane: String
 
     func makeNSView(context: Context) -> AppDragView {
         let view = AppDragView()
         view.appURL = appURL
         view.image = icon
         view.imageScaling = .scaleProportionallyUpOrDown
-        view.setAccessibilityLabel("将 ClipLite 拖到辅助功能列表")
+        view.setAccessibilityLabel("将 ClipLite 拖到" + pane + "列表")
         return view
     }
 

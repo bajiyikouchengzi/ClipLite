@@ -145,18 +145,33 @@ struct SettingsContent: View {
             Button("前往系统设置允许登录项") { SMAppService.openSystemSettingsLoginItems() }
                 .foregroundStyle(Color.accentColor)
         }
-        let needsAccess = !model.accessibilityGranted
         preference(
             "回车自动粘贴",
-            needsAccess ? "自动、顺序及全局粘贴需授权，当前回车仅复制。" : "已授权辅助功能，关闭时回车仅复制。",
+            pasteDetail,
             $model.autoPaste,
-            requestAccess: needsAccess
+            requestAccess: PastePermission.current == .perApp || !model.accessibilityGranted
         )
         Divider()
         preference("连续按键选择", "按住呼出组合键的修饰键，重复按主键切换，松开后使用。", $model.cycle)
         Text("⌘K  快捷操作　　⌘J  多选　　⌘⇧J  顺序粘贴　　⌘P  固定窗口")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
+    }
+
+    private var pasteDetail: String {
+        let permission = PastePermission.current
+        guard permission == .perApp else {
+            return model.accessibilityGranted ? "已授权" + permission.pane + "，关闭时回车仅复制。"
+                : "请在「" + permission.pane + "」授权，当前回车仅复制。"
+        }
+        let prefix = model.pasteGrant.rawValue + " · "
+        guard let target = model.pasteTarget else { return prefix + "未识别目标应用" }
+        let name = target.name.count > 16 ? String(target.name.prefix(15)) + "…" : target.name
+        switch model.pasteRoute {
+        case .denied: return prefix + name + " 仅复制"
+        case .menu: return prefix + name + (model.autoPaste ? " 使用菜单粘贴" : " 已允许")
+        case .keyboard: return prefix + name + (model.autoPaste ? " 可发送 ⌘V" : " 已允许")
+        }
     }
 
     func updateLogin(_ enabled: Bool) {
@@ -419,9 +434,9 @@ struct SettingsContent: View {
             }
             Spacer()
             if requestAccess {
-                Button("前往授权…") { model.onRequestAccess?() }
+                Button(model.pasteGrant == .none ? "前往授权…" : "管理授权…") { model.onRequestAccess?() }
                     .buttonStyle(.link)
-                    .help("打开系统设置，并显示可拖动的 ClipLite 图标")
+                    .help("打开「" + PastePermission.current.pane + "」并显示授权步骤")
             }
             Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }

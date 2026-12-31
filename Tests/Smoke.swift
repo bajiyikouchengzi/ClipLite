@@ -28,6 +28,7 @@ enum Smoke {
             fatalError("生成测试图片失败")
         }
         try checkAccessibilityGuide()
+        checkPastePermissions()
         try checkWorkflows()
         try checkEfficiency(png)
         try checkStorage(png)
@@ -53,6 +54,7 @@ enum Smoke {
         try render(png, theme: .light, expanded: true, demo: "json")
         try render(png, theme: .dark, expanded: true, demo: "json")
         try render(png, theme: .light, demo: "snippets")
+        checkOwnPasteMenu()
         print("历史、筛选、收藏、剪贴板往返、隐私标记、归档及界面渲染测试通过")
     }
 
@@ -170,7 +172,8 @@ enum Smoke {
         precondition(key(51, "", flags: .command) && model.deletion != nil)
         precondition(key(6, "z", flags: .command) && model.selected?.id == beforeDeletion)
         model.registerSequence = { _ in true }
-        model.accessibilityGranted = true
+        model.accessCheck = { _ in .keyboard }
+        model.updateAccess(nil)
         model.mark(model.results[0])
         model.mark(model.results[1])
         precondition(key(38, "J", flags: [.command, .shift]) && model.sequence != nil)
@@ -252,6 +255,9 @@ enum Smoke {
         let model = PanelModel(defaults: nil)
         model.theme = theme
         model.settings = settings
+        model.currentPasteTarget = { PasteTarget(bundleID: "test.editor", name: "文本编辑") }
+        model.grantCheck = { _ in .partial }
+        model.accessCheck = { _ in .denied }
         model.autoPaste = settings
         model.expanded = expanded
         model.shortcutActive = true

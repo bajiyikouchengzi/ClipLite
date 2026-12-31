@@ -274,7 +274,7 @@ extension PanelModel {
             case .path: onUse?(.plain(clip.files.map(\.path).joined(separator: "\n")), false)
             case .plain:
                 if clip.editable, let output = resolve(clip) {
-                    onUse?(.plain(output.text), canPaste)
+                    onUse?(.plain(output.text), wantsPaste())
                 }
             case .copy: use(clip, copyOnly: true)
             case .favorite: favorite(clip)
@@ -394,7 +394,7 @@ extension PanelModel {
         }
         let merged = parts.joined(separator: "\n")
         marked.removeAll()
-        onUse?(.plain(merged), canPaste && !copyOnly)
+        onUse?(.plain(merged), wantsPaste(copyOnly: copyOnly))
     }
 
     func edit(_ text: String, title: String) {
@@ -422,7 +422,7 @@ extension PanelModel {
             add(item, keepSelection: false)
             flash(item.possiblySensitive ? "敏感文本仅临时保留" : "已另存为新记录")
         } else {
-            onUse?(item, canPaste)
+            onUse?(item, wantsPaste())
         }
     }
 

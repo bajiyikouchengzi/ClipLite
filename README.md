@@ -30,6 +30,10 @@
 
 ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号，搜索和图片文字识别都在本机完成。**默认只在内存中保留历史，退出即清空。**
 
+## 1.4.4 · macOS 27 自动粘贴授权
+
+在「设置 → 通用」查看授权范围和当前应用的粘贴方式。macOS 27.3 起可只授权常用应用。点击请求后没弹窗？在「系统与 App 保护覆盖」中点 **＋ → 最近请求 → ClipLite**。详见[自动粘贴授权步骤](docs/guide.md#自动粘贴授权)。
+
 ## 1.4.1 · 修复重启后历史丢失
 
 开启「退出后保留历史」后，重启时会正确读取明文和加密存档。**如果 1.4.0 已退出，请勿重新打开旧版**，先备份历史目录，再直接[覆盖安装](#下载安装)。本次修复不会找回已删除的记录。
@@ -55,7 +59,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 
 ## 下载安装
 
-**[下载 ClipLite 1.4.1 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.1/ClipLite-1.4.1-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.1) · macOS 14+ · Apple Silicon 与 Intel 通用
+**[下载 ClipLite 1.4.4 · DMG](https://github.com/bajiyikouchengzi/ClipLite/releases/download/v1.4.4/ClipLite-1.4.4-universal.dmg)** · [ZIP 和 SHA-256 校验值](https://github.com/bajiyikouchengzi/ClipLite/releases/tag/v1.4.4) · macOS 14+ · Apple Silicon 与 Intel 通用
 
 1. 打开 DMG，将 ClipLite 拖入「应用程序」，推出磁盘镜像，从「应用程序」启动。
 2. 当前为本机临时签名，未使用 Developer ID，也未经 Apple 公证。若首次启动提示无法验证开发者，请先确认来源并核对 SHA-256。信任该版本后，可按 [Apple 说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」选择「仍要打开」。受管设备可能没有此选项。若系统提示包含恶意软件、文件损坏或校验不符，请停止安装。
@@ -91,7 +95,7 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 - **顺序粘贴**：按 ⌘ J 依次选中多条文本或链接，按 ⌘ ⇧ J 启动，再按 ⌃ ⌥ V 逐条粘贴。
 - **纯文本与链接**：在「通用」中启用全局纯文本粘贴，或在 ⌘ K 中选择「净化链接」并预览结果。
 - **历史管理**：普通单条删除可在 5 秒内撤销。按类型、日期清理时默认保留收藏。
-- **使用引导**：提供首次启动介绍和[拖拽授权](docs/guide.md#拖拽授权)。未授权时仍可复制并手动粘贴。
+- **使用引导**：提供首次启动介绍和[自动粘贴授权引导](docs/guide.md#自动粘贴授权)。未授权时仍可复制并手动粘贴。
 
 ## 从源码运行
 
@@ -101,13 +105,13 @@ ClipLite 常驻菜单栏，使用 SwiftUI 和 AppKit 构建。无需注册账号
 git clone https://github.com/bajiyikouchengzi/ClipLite.git
 cd ClipLite
 ./build.sh
-open build/1.4.1/ClipLite.app
+open build/1.4.4/ClipLite.app
 ```
 
 启动后，在菜单栏找到双层折角纸张图标。试着间隔一秒复制两段不同的文字，按 **⌥ V**，用 **↓** 选中第一段，按 **回车** 把它放回剪贴板。
 
 - **想改快捷键？** 按 **⌘ ,** 打开「通用」，点击「全局呼出快捷键」重新录制。
-- **想直接粘贴？** 开启「回车自动粘贴」，并在 macOS 中授予辅助功能权限。默认只复制，无需该权限。
+- **想直接粘贴？** 开启「回车自动粘贴」，并根据[系统版本授权](docs/guide.md#自动粘贴授权)。macOS 27.3 起支持按目标应用授权。默认只复制，无需该权限。
 - **准备长期使用？** 退出后将生成的应用移到「应用程序」再启动。旧版用户请先看[升级说明](docs/guide.md#安装与升级)。
 
 > 首次构建会下载并校验固定版本的 Sparkle。默认编译当前架构，通用版使用 `./build.sh --universal`。

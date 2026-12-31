@@ -104,9 +104,9 @@ extension Smoke {
         let plain = Clip.plainText(from: board)!
         precondition(plain.rtf == nil && plain.text == text.text)
         var sends = 0
-        app.commitPaste(plain, sequential: false, expectedCount: board.changeCount) {
+        app.commitPaste(plain, sequential: false, expectedCount: board.changeCount) { done in
             sends += 1
-            return true
+            done(true)
         }
         precondition(sends == 1 && board.data(forType: .rtf) == nil)
         model.setPlainShortcut(nil)
@@ -121,6 +121,7 @@ extension Smoke {
         let link = Clip.plain("https://example.org")
         model.add(text, keepSelection: false)
         model.add(link, keepSelection: false)
+        model.accessCheck = { _ in .denied }
         model.autoPaste = true
         var wantsPaste = true
         model.onUse = { _, paste in wantsPaste = paste }
@@ -135,19 +136,20 @@ extension Smoke {
         }
         model.startSequence()
         precondition(!registered && model.marked.count == 2)
-        model.accessibilityGranted = true
+        model.accessCheck = { _ in .keyboard }
+        model.updateAccess(nil)
         precondition(model.canPaste && model.commands.contains(.startSequence))
         model.run(.startSequence)
         precondition(registered && model.sequence?.current == text.id && model.marked.isEmpty)
         let stale = board.changeCount
         board.clearContents()
-        app.commitPaste(text, sequential: true, expectedCount: stale) { fatalError("剪贴板已变化") }
+        app.commitPaste(text, sequential: true, expectedCount: stale) { _ in fatalError("剪贴板已变化") }
         precondition(model.sequence?.progress == "1/2")
-        app.commitPaste(text, sequential: true, expectedCount: board.changeCount) { false }
+        app.commitPaste(text, sequential: true, expectedCount: board.changeCount) { $0(false) }
         precondition(model.sequence?.progress == "1/2")
-        app.commitPaste(text, sequential: true, expectedCount: board.changeCount) { true }
+        app.commitPaste(text, sequential: true, expectedCount: board.changeCount) { $0(true) }
         precondition(board.string(forType: .string) == text.text && model.sequence?.current == link.id)
-        app.commitPaste(link, sequential: true, expectedCount: board.changeCount) { true }
+        app.commitPaste(link, sequential: true, expectedCount: board.changeCount) { $0(true) }
         precondition(board.string(forType: .string) == link.text && model.sequence == nil && !registered)
         model.mark(text)
         model.mark(link)
